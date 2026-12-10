@@ -6,6 +6,7 @@ export interface TgWebApp {
   colorScheme: 'light' | 'dark';
   platform: string;
   ready(): void;
+  openLink?(url: string): void;
   expand(): void;
   disableVerticalSwipes?(): void;
   setHeaderColor?(color: string): void;

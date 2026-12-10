@@ -94,6 +94,8 @@ const profileSchema = z.object({
   salaries: z.record(z.string().max(64), z.string().max(32)).default({}),
   settings: z.record(z.string().max(32), z.string().max(32)).default({}),
   theme: z.enum(['system', 'light', 'dark']).default('system'),
+  /** Свои направления (коды IATA), которых нет в списке Centrum Air. */
+  airports: z.array(z.string().regex(/^[A-Z]{3}$/)).max(60).default([]),
 });
 
 export function createApp(opts: AppOptions) {

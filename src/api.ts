@@ -90,6 +90,7 @@ export interface ServerProfile {
   salaries?: Record<string, string>;
   settings?: Record<string, string>;
   theme?: 'system' | 'light' | 'dark';
+  airports?: string[];
 }
 
 export interface ServerMonth {

@@ -42,6 +42,7 @@ import {
 import { icon, logoMark } from './ui/icons';
 import { type PowChallenge, type PowSolution, solvePow } from './pow';
 import { haptic, loadTelegram, setTelegram, telegramApp } from './tgapp';
+import { CENTRUM_AIRPORTS, cityOf, isCentrum, matchAirport } from './airports';
 
 type View = 'calc' | 'flights' | 'history' | 'reference' | 'profile' | 'settings' | 'pro' | 'legal';
 /** guest — не вошёл; pending — ждёт администратора; blocked — доступ закрыт; offline — нет связи и нет сохранённого доступа. */
@@ -61,6 +62,15 @@ let state: AppState;
 let history: HistoryEntry[] = [];
 let profile: Profile | null = null;
 let salaries: Record<string, string> = {};
+/** Свои направления пользователя (не из списка Centrum Air). */
+let myAirports: string[] = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem('crewpay.airports') ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => /^[A-Z]{3}$/.test(x)) : [];
+  } catch {
+    return [];
+  }
+})();
 let view: View = 'calc';
 let lastResult: MonthResult | null = null;
 /** Последняя показанная сумма «К выплате» — от неё «докручиваем» до новой. */
@@ -412,11 +422,10 @@ function renderShell() {
 function syncTelegramChrome() {
   const tg = telegramApp();
   if (!tg) return;
-  const form = view === 'flights' && access === 'active' && !!document.getElementById('nf-form');
+  const form = access === 'active' && !!document.getElementById('nf-form');
   const route = draft && draft.from.length === 3 && draft.to.length === 3 ? ` ${draft.from}-${draft.to}` : '';
   tg.MainButton.setParams({ text: `Добавить рейс${route}`, is_visible: form, is_active: true });
-  if (view !== 'flights' && access === 'active') tg.BackButton.show();
-  else tg.BackButton.hide();
+  tg.BackButton.hide();
 }
 
 function go(v: View) {
@@ -445,6 +454,8 @@ function renderView() {
   const root = $('#view')!;
   if (view === 'legal') return renderLegal(root);
   if (access !== 'active') return renderGate(root);
+  // В Telegram — только быстрый ввод рейса; журнал, расчёт и отчёты — на сайте.
+  if (telegramApp()) return renderQuick(root);
   if (view === 'calc') renderCalc(root);
   else if (view === 'flights') renderFlights(root);
   else if (view === 'reference') renderReference(root);
@@ -1755,8 +1766,11 @@ function iata(v: string): string {
 function newFlightForm(): string {
   if (!draft || !draft.date.startsWith(state.month)) draft = { ...freshDraft(), from: draft?.from ?? '' };
   const d = draft;
+  // В Telegram аэропорт выбирается из списка, а не набирается.
+  const picker = telegramApp() ? 'readonly data-picker' : '';
+  if (picker && !d.from) d.from = lastArrival() ?? 'TAS';
   const { min, max } = monthBounds(state.month);
-  const airports = [...new Set([...routeMemory().keys()].flatMap((r) => r.split('-')))].sort();
+  const airports = [...new Set([...routeMemory().keys()].flatMap((r) => r.split('-')).concat(myAirports, CENTRUM_AIRPORTS.map((a) => a.code)))].sort();
   const timeField = (id: 'block' | 'night' | 'duty', label: string, ic: string, ph: string, hint: string) => `
     <div class="nf-field nf-time" data-swipe="${id}">
       <label class="nf-label" for="nf-${id}">${icon(ic)}${label}</label>
@@ -1803,12 +1817,14 @@ function newFlightForm(): string {
         <div class="nf-route">
           <label class="nf-field" for="nf-from">
             <span class="nf-label">${icon('plane')}Откуда</span>
-            <input id="nf-from" class="iata" type="text" maxlength="3" autocapitalize="characters" spellcheck="false" list="known-airports" value="${esc(d.from)}" placeholder="TAS" data-nf="from" />
+            <input id="nf-from" class="iata" type="text" maxlength="3" autocapitalize="characters" spellcheck="false" list="known-airports" value="${esc(d.from)}" placeholder="TAS" data-nf="from" ${picker} />
+            ${picker ? `<span class="iata-city">${esc(cityOf(d.from) || 'выбрать')}</span>` : ''}
           </label>
           <button type="button" class="nf-swap" id="nf-swap" title="Поменять местами" aria-label="Поменять аэропорты местами">⇄</button>
           <label class="nf-field" for="nf-to">
             <span class="nf-label">${icon('plane')}Куда</span>
-            <input id="nf-to" class="iata" type="text" maxlength="3" autocapitalize="characters" spellcheck="false" list="known-airports" value="${esc(d.to)}" placeholder="DXB" data-nf="to" />
+            <input id="nf-to" class="iata" type="text" maxlength="3" autocapitalize="characters" spellcheck="false" list="known-airports" value="${esc(d.to)}" placeholder="DXB" data-nf="to" ${picker} />
+            ${picker ? `<span class="iata-city">${esc(cityOf(d.to) || 'выбрать')}</span>` : ''}
           </label>
         </div>
         <div class="nf-times">
@@ -1817,7 +1833,7 @@ function newFlightForm(): string {
           ${timeField('duty', 'Рабочее', 'briefcase', '0:00', 'справочно')}
         </div>
       </div>
-      <datalist id="known-airports">${airports.map((a) => `<option value="${a}"></option>`).join('')}</datalist>
+      <datalist id="known-airports">${airports.map((a) => `<option value="${a}">${esc(cityOf(a))}</option>`).join('')}</datalist>
       ${draftHint ? `<p class="nf-note">${icon('sparkle')}${esc(draftHint)}</p>` : ''}
       <p class="nf-error" id="nf-error" role="alert" hidden></p>
       <div class="nf-actions">
@@ -1903,6 +1919,23 @@ function bindNewFlight(root: HTMLElement) {
     });
   });
   el('dh').addEventListener('change', () => (d.dh = el('dh').checked));
+  form.querySelectorAll<HTMLInputElement>('input[data-picker]').forEach((inp) =>
+    inp.closest('.nf-field')!.addEventListener('click', () => {
+      const key = inp.dataset.nf as 'from' | 'to';
+      openAirportPicker(key === 'from' ? 'Откуда' : 'Куда', d[key], key === 'from' ? d.to : d.from, (code) => {
+        d[key] = code;
+        inp.value = code;
+        const city = inp.parentElement?.querySelector('.iata-city');
+        if (city) city.textContent = cityOf(code) || code;
+        // Время этого маршрута из прошлых рейсов; если такого не было — оставляем введённое.
+        if (d.from.length === 3 && d.to.length === 3 && routeMemory().has(`${d.from}-${d.to}`)) {
+          d.block = '';
+          suggest();
+        }
+        syncTelegramChrome();
+      });
+    }),
+  );
 
   // День одним нажатием.
   form.querySelectorAll<HTMLButtonElement>('[data-day]').forEach((b) =>
@@ -2151,6 +2184,7 @@ function commitFlights(root: HTMLElement, rerender: boolean) {
   if (p.flights.length) syncFlightsToPeriod(p);
   persist();
   cloudSaveSoon();
+  if (telegramApp()) return void (rerender && renderQuick(root));
   if (rerender) renderFlights(root);
   else refreshFlightSummary(root);
 }
@@ -2163,6 +2197,211 @@ function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusFie
   haptic.ok();
   if (focusField && added.length === 1)
     $<HTMLInputElement>(`.flight[data-id="${added[0].id}"] [data-f="${focusField}"]`, root)?.focus();
+}
+
+// ---------- мини-приложение Telegram: только быстрый ввод рейса ----------
+
+/** Все рейсы пользователя (история и текущий месяц) по дате. */
+function allFlights(): FlightForm[] {
+  const seen = new Set<string>();
+  return [...history.flatMap((h) => h.state.periods.flatMap((p) => p.flights ?? [])), ...state.periods.flatMap((p) => p.flights)]
+    .filter((f) => !seen.has(f.id) && seen.add(f.id))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Куда прилетели последним рейсом — оттуда обычно и следующий вылет. */
+function lastArrival(): string | null {
+  const r = [...allFlights()].reverse().map((f) => normalizeRoute(f.route)).find(validRoute);
+  return r ? r.split('-').at(-1)! : null;
+}
+
+function saveMyAirports(list: string[], sync = true) {
+  myAirports = [...new Set(list)].filter((c) => /^[A-Z]{3}$/.test(c)).slice(0, 60);
+  try {
+    localStorage.setItem('crewpay.airports', JSON.stringify(myAirports));
+  } catch {
+    /* хранилище недоступно */
+  }
+  if (sync && account) syncProfileSoon();
+}
+
+/** Выбор аэропорта: мои (по частоте), Узбекистан, международные Centrum Air; свой код — «＋ Добавить». */
+function openAirportPicker(title: string, current: string, other: string, onPick: (code: string) => void) {
+  const freq = new Map<string, number>();
+  for (const f of allFlights())
+    for (const c of normalizeRoute(f.route).split('-')) if (/^[A-Z]{3}$/.test(c)) freq.set(c, (freq.get(c) ?? 0) + 1);
+  const mine = [...new Set([...[...freq.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c), ...myAirports])];
+  const uz = CENTRUM_AIRPORTS.filter((a) => a.region === 'uz').map((a) => a.code);
+  const intl = CENTRUM_AIRPORTS.filter((a) => a.region === 'intl').map((a) => a.code);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'sheet-overlay';
+  overlay.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head"><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('x')}</button></div>
+      <input class="sheet-search" type="search" placeholder="Код или город: KUF, Дели" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+      <div class="sheet-body"></div>
+    </div>`;
+  const body = overlay.querySelector<HTMLElement>('.sheet-body')!;
+  const search = overlay.querySelector<HTMLInputElement>('.sheet-search')!;
+  const chip = (c: string) =>
+    `<button type="button" class="ap${c === current ? ' active' : ''}" data-code="${c}" ${c === other ? 'disabled' : ''}><b>${c}</b><span>${esc(cityOf(c) || 'своё направление')}</span></button>`;
+  const section = (name: string, codes: string[], q: string) => {
+    const list = codes.filter((c) => matchAirport(c, q));
+    return list.length ? `<h3>${name}</h3><div class="ap-grid">${list.map(chip).join('')}</div>` : '';
+  };
+  const render = () => {
+    const q = search.value;
+    const code = /^[a-zа-яё]{3}$/i.test(q.trim()) ? iata(q.trim()) : '';
+    const known = new Set([...mine, ...uz, ...intl]);
+    body.innerHTML =
+      (code && code.length === 3 && !known.has(code)
+        ? `<button type="button" class="ap ap-add" data-add="${code}"><b>＋ ${code}</b><span>${esc(cityOf(code) || 'добавить своё направление')}</span></button>`
+        : '') +
+      section('Мои', mine, q) +
+      section('Узбекистан', uz.filter((c) => !mine.includes(c)), q) +
+      section('Международные · Centrum Air', intl.filter((c) => !mine.includes(c)), q) ||
+      '<p class="muted small">Ничего не нашлось — введите код аэропорта из трёх букв, например KUF.</p>';
+  };
+  const close = () => {
+    overlay.classList.add('closing');
+    document.removeEventListener('keydown', onKey);
+    setTimeout(() => overlay.remove(), 180);
+  };
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+  overlay.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === overlay || t.closest('[data-close]')) return close();
+    const b = t.closest<HTMLButtonElement>('[data-code], [data-add]');
+    if (!b || b.disabled) return;
+    const code = b.dataset.code ?? b.dataset.add!;
+    if (!isCentrum(code) && !myAirports.includes(code)) saveMyAirports([...myAirports, code]);
+    haptic.tick();
+    close();
+    onPick(code);
+  });
+  search.addEventListener('input', render);
+  document.addEventListener('keydown', onKey);
+  render();
+  document.body.appendChild(overlay);
+}
+
+function renderQuick(root: HTMLElement) {
+  document.body.classList.remove('typing');
+  const p = period();
+  const t = summarizeFlights(reg, state.month, p.flights);
+  const recent = [...p.flights].filter((f) => f.route || f.block).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  root.innerHTML = `
+    <section class="page quick">
+      <div class="quick-head">
+        <button class="icon-btn" data-qmonth="-1" aria-label="Предыдущий месяц">${icon('chevron', 'icon rot90')}</button>
+        <div>
+          <h1>${esc(monthLabel(state.month))}</h1>
+          <p class="muted small">${t.count} ${plural(t.count, 'рейс', 'рейса', 'рейсов')} · налёт ${formatDuration(t.flightMin)}${t.nightMin ? ` · ночь ${formatDuration(t.nightMin)}` : ''}</p>
+        </div>
+        <button class="icon-btn" data-qmonth="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
+      </div>
+      ${newFlightForm()}
+      ${
+        recent.length
+          ? `<div class="card">
+        <div class="card-head">${icon('plane')}<h2>Последние рейсы</h2><span class="muted small head-note">свайп ← удалить</span></div>
+        <ul class="quick-list" id="flight-list">${recent
+          .map(
+            (f) => `<li class="flight quick-flight${f.dh ? ' is-dh' : ''}" data-id="${esc(f.id)}">
+              <span class="qf-date">${dm(f.date)}</span>
+              <b class="qf-route">${f.dh ? 'DH ' : ''}${esc(f.route || '—')}</b>
+              <span class="qf-time">${esc(f.block || '—')}${f.night && parseDuration(f.night) > 0 ? `<small>ночь ${esc(f.night)}</small>` : ''}</span>
+            </li>`,
+          )
+          .join('')}</ul>
+      </div>`
+          : ''
+      }
+      <button class="card to-calc" data-open-site>
+        <span>${icon('arrowUpRight')}<span>Журнал, расчёт и отчёты — на сайте</span></span>${icon('chevron', 'icon rot-90')}
+      </button>
+    </section>`;
+  bindNewFlight(root);
+  bindSwipeDelete(root, $('#flight-list', root));
+  root.querySelectorAll<HTMLButtonElement>('[data-qmonth]').forEach((b) =>
+    b.addEventListener('click', () => {
+      state.month = shiftMonth(state.month, Number(b.dataset.qmonth));
+      draft = null;
+      draftHint = '';
+      persist();
+      haptic.tick();
+      renderQuick(root);
+    }),
+  );
+  $('[data-open-site]', root)?.addEventListener('click', () => {
+    const url = `${location.origin}/`;
+    const tg = telegramApp();
+    if (tg?.openLink) tg.openLink(url);
+    else window.open(url, '_blank');
+  });
+  syncTelegramChrome();
+}
+
+/** Свайп влево по рейсу — удалить (с возможностью вернуть). */
+function bindSwipeDelete(root: HTMLElement, list: Element | null) {
+  list?.querySelectorAll<HTMLElement>('li.flight').forEach((li) => {
+    let x0 = 0;
+    let y0 = 0;
+    let dx = 0;
+    let id: number | null = null;
+    let swiping = false;
+    li.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('input, button, select, textarea')) return;
+      id = e.pointerId;
+      x0 = e.clientX;
+      y0 = e.clientY;
+      dx = 0;
+      swiping = false;
+    });
+    li.addEventListener('pointermove', (e) => {
+      if (id !== e.pointerId) return;
+      dx = Math.min(0, e.clientX - x0);
+      if (!swiping) {
+        if (Math.abs(e.clientY - y0) > 12) return void (id = null); // это прокрутка
+        if (dx > -10) return;
+        swiping = true;
+        li.setPointerCapture(e.pointerId);
+        li.classList.add('swiping');
+      }
+      li.style.transform = `translateX(${dx}px)`;
+      li.classList.toggle('will-delete', dx < -li.offsetWidth * 0.35);
+    });
+    const end = (e: PointerEvent) => {
+      if (id !== e.pointerId) return;
+      id = null;
+      if (!swiping) return;
+      li.classList.remove('swiping');
+      if (dx < -li.offsetWidth * 0.35) {
+        const p = period();
+        const f = p.flights.find((x) => x.id === li.dataset.id);
+        if (!f) return;
+        haptic.warn();
+        li.classList.add('removing');
+        setTimeout(() => {
+          p.flights = p.flights.filter((x) => x.id !== f.id);
+          if (!p.flights.length) syncFlightsToPeriod(p);
+          commitFlights(root, true);
+          undoToast(`Удалён ${f.route || 'рейс'}`, () => {
+            p.flights.push(f);
+            commitFlights(root, true);
+          });
+        }, 180);
+      } else {
+        li.style.transform = '';
+        li.classList.remove('will-delete');
+      }
+    };
+    li.addEventListener('pointerup', end);
+    li.addEventListener('pointercancel', end);
+  });
 }
 
 function bindFlights(root: HTMLElement) {
@@ -2249,62 +2488,7 @@ function bindFlights(root: HTMLElement) {
     true,
   );
 
-  // Свайп влево по рейсу — удалить (с возможностью вернуть).
-  list?.querySelectorAll<HTMLElement>('li.flight').forEach((li) => {
-    let x0 = 0;
-    let y0 = 0;
-    let dx = 0;
-    let id: number | null = null;
-    let swiping = false;
-    li.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('input, button, select, textarea')) return;
-      id = e.pointerId;
-      x0 = e.clientX;
-      y0 = e.clientY;
-      dx = 0;
-      swiping = false;
-    });
-    li.addEventListener('pointermove', (e) => {
-      if (id !== e.pointerId) return;
-      dx = Math.min(0, e.clientX - x0);
-      if (!swiping) {
-        if (Math.abs(e.clientY - y0) > 12) return void (id = null); // это прокрутка
-        if (dx > -10) return;
-        swiping = true;
-        li.setPointerCapture(e.pointerId);
-        li.classList.add('swiping');
-      }
-      li.style.transform = `translateX(${dx}px)`;
-      li.classList.toggle('will-delete', dx < -li.offsetWidth * 0.35);
-    });
-    const end = (e: PointerEvent) => {
-      if (id !== e.pointerId) return;
-      id = null;
-      if (!swiping) return;
-      li.classList.remove('swiping');
-      if (dx < -li.offsetWidth * 0.35) {
-        const p = period();
-        const f = p.flights.find((x) => x.id === li.dataset.id);
-        if (!f) return;
-        haptic.warn();
-        li.classList.add('removing');
-        setTimeout(() => {
-          p.flights = p.flights.filter((x) => x.id !== f.id);
-          if (!p.flights.length) syncFlightsToPeriod(p);
-          commitFlights(root, true);
-          undoToast(`Удалён ${f.route || 'рейс'}`, () => {
-            p.flights.push(f);
-            commitFlights(root, true);
-          });
-        }, 180);
-      } else {
-        li.style.transform = '';
-        li.classList.remove('will-delete');
-      }
-    };
-    li.addEventListener('pointerup', end);
-    li.addEventListener('pointercancel', end);
-  });
+  bindSwipeDelete(root, list);
 
   list?.addEventListener('click', async (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
@@ -3862,6 +4046,7 @@ function toServerProfile(): ServerProfile {
     salaries,
     settings: { ...state.settings },
     theme: state.theme,
+    airports: myAirports,
   };
 }
 
@@ -3874,6 +4059,7 @@ function syncProfileSoon() {
 
 function applyServerProfile(sp: ServerProfile) {
   if (!account) return;
+  if (sp.airports?.length) saveMyAirports([...new Set([...myAirports, ...sp.airports])], false);
   profile = {
     name: sp.name || profile?.name || account.name || '',
     email: account.email,
