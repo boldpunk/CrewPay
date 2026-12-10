@@ -32,6 +32,8 @@ export interface Payslip {
   net: number | null;
   accruals: PayslipLine[];
   deductions: { label: string; period: string; amount: number }[];
+  /** Остатки, перенесённые между месяцами («Долг работника на начало», «Долг предприятия на конец») — справочно. */
+  carry?: { label: string; amount: number }[];
 }
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
@@ -98,6 +100,7 @@ export function parsePayslip(raw: TextItem[]): Payslip {
     net: null,
     accruals: [],
     deductions: [],
+    carry: [],
   };
 
   const all = items.map((i) => i.s).join('\n');
@@ -120,10 +123,13 @@ export function parsePayslip(raw: TextItem[]): Payslip {
   // Таблица начислений: от строки «Начислено:» до «Долг предприятия на начало».
   const start = rows.findIndex((r) => r.some((i) => /^Начислено:/.test(i.s)));
   const end = rows.findIndex((r) => r.some((i) => /Долг предприятия на начало/.test(i.s)));
+  let headLeft: number[] = [];
+  let headRight: number[] = [];
   if (start >= 0) {
     const head = rows[start];
-    p.gross = parseNumber(head.find((i) => i.x < headerRight && MONEY_RE.test(i.s))?.s ?? '');
-    p.withheld = parseNumber(head.find((i) => i.x >= headerRight && MONEY_RE.test(i.s))?.s ?? '');
+    // Сумма может слипнуться с соседним текстом («33 650 816,46 Удержано:») — ищем числа внутри строк.
+    headLeft = head.filter((i) => i.x < headerRight).flatMap((i) => moneyIn(i.s));
+    headRight = head.filter((i) => i.x >= headerRight).flatMap((i) => moneyIn(i.s));
   }
   if (end >= 0) {
     const r = rows[end];
@@ -140,11 +146,19 @@ export function parsePayslip(raw: TextItem[]): Payslip {
   const xSum = colX('Сумма', 300) - 15;
 
   const bodyRows = start >= 0 ? rows.slice(start + 1, end >= 0 ? end : undefined) : [];
+  // Правая таблица: «Удержано:» (налоги), затем «Выплачено:» (перечисления на карту) — это не удержания.
+  let rightSection: 'withheld' | 'paid' = 'withheld';
   for (const r of bodyRows) {
     const left = r.filter((i) => i.x < headerRight);
     const right = r.filter((i) => i.x >= headerRight);
 
-    if (left.length) {
+    // «Долг работника на начало» — остаток прошлых месяцев, не начисление.
+    const leftLabel = left.filter((i) => i.x < xPeriod).map((i) => i.s).join(' ');
+    const isCarry = /^Долг\s/.test(leftLabel);
+    if (isCarry)
+      p.carry!.push({ label: normSpaces(leftLabel), amount: parseNumber(left.filter((i) => i.x >= xPeriod && MONEY_RE.test(i.s)).pop()?.s ?? '') ?? 0 });
+
+    if (left.length && !isCarry) {
       const label = left.filter((i) => i.x < xPeriod).map((i) => i.s).join(' ');
       const rest = left.filter((i) => i.x >= xPeriod);
       const amountItem = rest.filter((i) => i.x >= xSum && MONEY_RE.test(i.s)).pop();
@@ -176,7 +190,14 @@ export function parsePayslip(raw: TextItem[]): Payslip {
       }
     }
 
-    if (right.length && !right.some((i) => /^(Удержано|Выплачено):/.test(i.s))) {
+    if (right.some((i) => /^Выплачено:/.test(i.s))) rightSection = 'paid';
+    if (right.some((i) => /^Долг\s/.test(i.s))) {
+      const amount = right.filter((i) => MONEY_RE.test(i.s)).pop();
+      const label = right.filter((i) => !MONEY_RE.test(i.s)).map((i) => i.s).join(' ');
+      p.carry!.push({ label: normSpaces(label), amount: parseNumber(amount?.s ?? '') ?? 0 });
+      continue;
+    }
+    if (right.length && rightSection === 'withheld' && !right.some((i) => /^(Удержано|Выплачено):/.test(i.s))) {
       const amount = right.filter((i) => MONEY_RE.test(i.s)).pop();
       const label = right.filter((i) => !MONEY_RE.test(i.s) && !/^\S+\.\s*\d{4}$/.test(i.s)).map((i) => i.s).join(' ');
       if (amount && label)
@@ -187,7 +208,30 @@ export function parsePayslip(raw: TextItem[]): Payslip {
         });
     }
   }
+  // В строке «Начислено: … Удержано: …» бывают и другие числа (часы, дни) — итог сверяем с суммой строк.
+  p.gross = pickTotal(headLeft, p.accruals.reduce((t, a) => t + a.amount, 0));
+  // ИНПС входит в НДФЛ («НДФЛ (в том числе ИНПС)») — не складываем дважды.
+  const inpsIncluded = p.deductions.some((d) => /в том числе ИНПС/i.test(d.label));
+  p.withheld = pickTotal(
+    headRight,
+    p.deductions.filter((d) => !(inpsIncluded && /^ИНПС$/i.test(d.label))).reduce((t, d) => t + d.amount, 0),
+  );
+  // Новые листки не показывают «Долг предприятия на начало» — к выплате за месяц = начислено − удержано.
+  if (p.net === null && p.gross !== null && p.withheld !== null) p.net = Math.round((p.gross - p.withheld) * 100) / 100;
   return p;
+}
+
+/** Все денежные числа в строке: «33 650 816,46 Удержано:» → [33650816.46]. */
+function moneyIn(s: string): number[] {
+  return [...s.matchAll(/-?\d{1,3}(?:[  ]\d{3})+(?:,\d{1,2})?|-?\d+,\d{1,2}|-?\d+/g)]
+    .map((m) => parseNumber(m[0]))
+    .filter((x): x is number => x !== null);
+}
+
+/** Итог из шапки: число, совпадающее с суммой строк (±1 сум); иначе самое большое (часы и дни меньше сумм); иначе сумма строк. */
+function pickTotal(candidates: number[], linesSum: number): number | null {
+  const sum = Math.round(linesSum * 100) / 100;
+  return candidates.find((c) => sum > 0 && Math.abs(c - sum) <= 1) ?? (candidates.length ? Math.max(...candidates) : sum > 0 ? sum : null);
 }
 
 // ---------- из листка — в данные калькулятора ----------

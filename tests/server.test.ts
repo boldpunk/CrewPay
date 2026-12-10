@@ -10,9 +10,11 @@ import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 import { connect, migrate, needsTls } from '../server/db';
 import { extractItems } from '../server/pdftext';
-import { parsePayslip, payslipToInput } from '../src/calc/payslip';
+import { parsePayslip, payslipToInput, reconcile } from '../src/calc/payslip';
+import { DEFAULT_SETTINGS } from '../src/calc/types';
 import type { Regulation } from '../src/calc/types';
 import { fakePayslipItems, fakePayslipPdf } from './fixtures/fake-payslip';
+import { fakePayslipItemsNov } from './fixtures/fake-payslip-nov';
 
 const reg = regJson as Regulation;
 const URL_ = process.env.TEST_DATABASE_URL;
@@ -65,6 +67,27 @@ describe('Парсер расчётного листка (синтетическ
       { title: 'Надбавка', amount: 1_852_718.49 },
       { title: 'Медицинский осмотр', amount: 2_671_132.14 },
     ]);
+  });
+
+  it('раскладка ноября: часы в строке «Начислено», блок «Выплачено», переходящие долги', () => {
+    const p = parsePayslip(fakePayslipItemsNov());
+    expect(p.month).toBe('2026-11');
+    expect(p.gross).toBe(33_650_816.46);
+    expect(p.withheld).toBe(4_038_097.98); // ИНПС входит в НДФЛ — не складывается
+    expect(p.net).toBe(29_612_718.48);
+    expect(p.accruals.map((a) => a.label)).toEqual(['Оплата по окладу', 'Оплата налёта до 70 часов включительно', 'Оплата ночных часов', 'Надбавка']);
+    expect(p.deductions.map((d) => d.label)).toEqual(['НДФЛ (в том числе ИНПС)', 'ИНПС']); // «Зарплата за месяц (Банк…)» — выплата, не удержание
+    expect(p.carry?.map((c) => c.amount)).toEqual([0.01, 21_252_718.48]);
+    const im = payslipToInput(reg, p);
+    expect(im).toMatchObject({ month: '2026-11', positionId: 'fa-instructor', norm: 25, hours: 67.37, nightHours: 19.02, salary: 9_500_000 });
+    expect(im.extras).toEqual([{ title: 'Надбавка', amount: 1_655_728.46 }]);
+    const rows = reconcile(reg, DEFAULT_SETTINGS, p, {
+      norm: 25,
+      periods: [{ category: 'cabin', positionId: 'fa-instructor', aircraft: -1, hours: 67.37, nightHours: 19.02, holidayHours: 0, nightHolidayHours: 0, deadheadHours: 0, worked: 25, statusId: 'full', salary: 9_500_000, rate: 220_000 }],
+      extras: im.extras,
+    });
+    expect(rows.filter((r) => !r.ok)).toEqual([]);
+    expect(rows.length).toBe(6);
   });
 
   it('читает настоящий PDF через pdf.js', async () => {
