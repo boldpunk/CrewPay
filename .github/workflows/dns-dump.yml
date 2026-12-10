@@ -1,0 +1,23 @@
+name: DNS dump
+
+# Текущие DNS-записи crewpay.uz прямо с авторитетных серверов (для переноса в Cloudflare).
+on:
+  workflow_dispatch:
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Records
+        run: |
+          D=crewpay.uz
+          NS=$(dig +short NS $D @1.1.1.1 | head -1)
+          echo "== NS: $(dig +short NS $D @1.1.1.1 | tr '\n' ' ')  (спрашиваю $NS)"
+          for name in $D www.$D mail.$D webmail.$D ftp.$D cpanel.$D webdisk.$D autodiscover.$D autoconfig.$D _dmarc.$D default._domainkey.$D mail._domainkey.$D dkim._domainkey.$D _railway-verify.$D _railway-verify.www.$D; do
+            for t in A AAAA CNAME MX TXT SRV; do
+              v=$(dig +short $t $name @$NS | tr '\n' ' ')
+              [ -n "$v" ] && echo "$name $t: $v"
+            done
+          done
+          echo "== SRV"; for s in _autodiscover._tcp _imaps._tcp _submission._tcp _pop3s._tcp; do v=$(dig +short SRV $s.$D @$NS); [ -n "$v" ] && echo "$s.$D SRV: $v"; done
+          echo "== AXFR (если разрешён)"; dig AXFR $D @$NS | grep -v '^;' | head -60 || true
