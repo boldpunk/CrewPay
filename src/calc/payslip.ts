@@ -131,10 +131,14 @@ export function parsePayslip(raw: TextItem[]): Payslip {
     headLeft = head.filter((i) => i.x < headerRight).flatMap((i) => moneyIn(i.s));
     headRight = head.filter((i) => i.x >= headerRight).flatMap((i) => moneyIn(i.s));
   }
+  // Строка «Долг предприятия на начало … Долг предприятия на конец» — остатки, а не «к выплате»:
+  // если часть уже перечислена на карту («Выплачено»), долг на конец меньше начисленного к выплате.
   if (end >= 0) {
     const r = rows[end];
-    const net = r.filter((i) => i.x >= headerRight && MONEY_RE.test(i.s)).pop();
-    p.net = parseNumber(net?.s ?? '');
+    const startDebt = r.filter((i) => i.x < headerRight).flatMap((i) => moneyIn(i.s))[0];
+    const endDebt = r.filter((i) => i.x >= headerRight && MONEY_RE.test(i.s)).pop();
+    if (startDebt !== undefined) p.carry!.push({ label: 'Долг предприятия на начало', amount: startDebt });
+    if (endDebt) p.carry!.push({ label: 'Долг предприятия на конец', amount: parseNumber(endDebt.s) ?? 0 });
   }
 
   // Колонки левой таблицы берём из заголовка «Вид / Период / Рабочие / Оплачено / Сумма».
@@ -216,8 +220,8 @@ export function parsePayslip(raw: TextItem[]): Payslip {
     headRight,
     p.deductions.filter((d) => !(inpsIncluded && /^ИНПС$/i.test(d.label))).reduce((t, d) => t + d.amount, 0),
   );
-  // Новые листки не показывают «Долг предприятия на начало» — к выплате за месяц = начислено − удержано.
-  if (p.net === null && p.gross !== null && p.withheld !== null) p.net = Math.round((p.gross - p.withheld) * 100) / 100;
+  // К выплате за месяц = начислено − удержано (как в расчёте); перечисленное на карту и долги — отдельно.
+  if (p.gross !== null && p.withheld !== null) p.net = Math.round((p.gross - p.withheld) * 100) / 100;
   return p;
 }
 

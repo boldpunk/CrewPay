@@ -14,7 +14,7 @@ import { parsePayslip, payslipToInput, reconcile } from '../src/calc/payslip';
 import { DEFAULT_SETTINGS } from '../src/calc/types';
 import type { Regulation } from '../src/calc/types';
 import { fakePayslipItems, fakePayslipPdf } from './fixtures/fake-payslip';
-import { fakePayslipItemsNov } from './fixtures/fake-payslip-nov';
+import { fakePayslipItemsNov, fakePayslipItemsPaid } from './fixtures/fake-payslip-nov';
 
 const reg = regJson as Regulation;
 const URL_ = process.env.TEST_DATABASE_URL;
@@ -88,6 +88,18 @@ describe('Парсер расчётного листка (синтетическ
     });
     expect(rows.filter((r) => !r.ok)).toEqual([]);
     expect(rows.length).toBe(6);
+  });
+
+  it('часть уже перечислена на карту: «к выплате» = начислено − удержано, а не долг на конец', () => {
+    const p = parsePayslip(fakePayslipItemsPaid());
+    expect(p.gross).toBe(29_357_253.48);
+    expect(p.withheld).toBe(3_522_870.42);
+    expect(p.net).toBe(25_834_383.06);
+    expect(p.carry).toEqual([
+      { label: 'Долг предприятия на начало', amount: 0 },
+      { label: 'Долг предприятия на конец', amount: 17_260_262.65 },
+    ]);
+    expect(p.accruals.map((a) => a.label)).toContain('Медицинский осмотр');
   });
 
   it('читает настоящий PDF через pdf.js', async () => {
