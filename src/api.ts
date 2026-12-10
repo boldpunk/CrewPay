@@ -95,7 +95,8 @@ export interface ServerProfile {
 export interface ServerMonth {
   month: string;
   state: unknown;
-  totals: { total: number; net: number; tax: number; piece: number; time: number; extras: number };
+  /** errors — черновик: расчёт ещё не заполнен (сохранён только журнал рейсов). */
+  totals: { total: number; net: number; tax: number; piece: number; time: number; extras: number; errors?: string[] };
   payslipId: string | null;
   updatedAt: string;
 }
@@ -167,6 +168,7 @@ export const api = {
     req<{ user: Account; profile: ServerProfile; plan: Plan; access: AccessState; request: ProRequest | null; telegram?: TelegramLink }>('api/me', {
       cache: 'no-store',
     }),
+  telegramWebapp: (initData: string) => req<{ ok: true }>('api/telegram/webapp', { method: 'POST', json: { initData } }),
   linkTelegram: () => req<{ url: string }>('api/telegram/link', { method: 'POST' }),
   unlinkTelegram: () => req<{ ok: true }>('api/telegram', { method: 'DELETE' }),
   regulation: () => req<unknown>('api/regulation', { cache: 'no-store' }),
@@ -179,8 +181,8 @@ export const api = {
     req<{ ok: true }>('api/auth/password', { method: 'POST', json: { current, next } }),
   saveProfile: (p: ServerProfile) => req<{ profile: ServerProfile }>('api/profile', { method: 'PUT', json: p }),
   months: () => req<{ months: ServerMonth[] }>('api/months'),
-  saveMonth: (month: string, state: unknown, payslipId: string | null) =>
-    req<{ month: string; totals: ServerMonth['totals'] }>(`api/months/${month}`, { method: 'PUT', json: { state, payslipId } }),
+  saveMonth: (month: string, state: unknown, payslipId: string | null, draft = false) =>
+    req<{ month: string; totals: ServerMonth['totals'] }>(`api/months/${month}${draft ? '?draft=1' : ''}`, { method: 'PUT', json: { state, payslipId } }),
   deleteMonth: (month: string) => req<{ ok: true }>(`api/months/${month}`, { method: 'DELETE' }),
   uploadPayslip: (file: File) => {
     const fd = new FormData();

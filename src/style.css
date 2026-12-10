@@ -4045,3 +4045,196 @@ textarea {
   border-radius: 6px;
   background: var(--surface-2);
 }
+
+/* ---------- быстрый ввод рейса: дни, недавние маршруты, время свайпом ---------- */
+
+.nf-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.chip-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+  margin: 0 -2px;
+  scroll-snap-type: x proximity;
+}
+
+.chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.chip-row .chip {
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.qr {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  line-height: 1.2;
+}
+
+.qr b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.qr small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.qr.active small {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.nf-stepper {
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.nf-stepper input {
+  text-align: center;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 17px;
+}
+
+.nf-step {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  border-radius: 12px;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.nf-step:active {
+  background: var(--primary-soft);
+  transform: scale(0.94);
+}
+
+.nf-time {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.nf-time.swiping input {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+  color: var(--primary);
+}
+
+/* Свайп влево по рейсу — удалить */
+.flight-list li.flight {
+  touch-action: pan-y;
+  transition: transform 0.2s var(--ease-out), opacity 0.18s, background-color 0.15s;
+  will-change: transform;
+}
+
+.flight-list li.flight.swiping {
+  transition: none;
+}
+
+.flight-list li.flight.will-delete {
+  background: var(--err-bg);
+  border-color: var(--err-line);
+}
+
+.flight-list li.flight.removing {
+  transform: translateX(-110%) !important;
+  opacity: 0;
+}
+
+.toast.has-action {
+  pointer-events: auto;
+  padding-right: 8px;
+}
+
+.toast-undo {
+  margin-left: 8px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: var(--logo-ring);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ---------- мини-приложение Telegram ---------- */
+
+body.tg .topbar,
+body.tg .site-footer {
+  display: none;
+}
+
+body.tg #view {
+  padding-top: 12px;
+}
+
+body.tg .nf-keys {
+  display: none;
+}
+
+/* Время с кнопками ±: на телефоне — по одному полю в строку, подпись слева, крупные кнопки справа. */
+@media (max-width: 640px) {
+  .nf-times {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .nf-times .nf-time {
+    display: grid;
+    grid-template-columns: minmax(92px, auto) 1fr;
+    grid-template-areas:
+      'label stepper'
+      'hint hint';
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 2px;
+  }
+  .nf-times .nf-label {
+    grid-area: label;
+    font-size: 13px;
+  }
+  .nf-times .nf-label .icon {
+    display: inline-block;
+  }
+  .nf-times .nf-stepper {
+    grid-area: stepper;
+    grid-template-columns: 48px 1fr 48px;
+  }
+  .nf-times .nf-stepper input {
+    height: 48px;
+    font-size: 19px;
+  }
+  .nf-times .nf-step {
+    height: 48px;
+  }
+  .nf-times .nf-hint {
+    grid-area: hint;
+    text-align: right;
+  }
+}
+
+/* В Telegram «Добавить рейс» — большая кнопка Telegram внизу экрана. */
+body.tg .nf-actions .btn.primary {
+  display: none;
+}

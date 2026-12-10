@@ -4,7 +4,8 @@ import regJson from '../data/regulation.json';
 import { createApp } from '../server/app';
 import { Pow, solve } from '../server/captcha';
 import { addFlightsFromText, createLinkCode, currentMonth, loadMonth, redeemLinkCode, removeFlights, shiftMonth, today, userByTelegram, viewMonth } from '../server/bot-service';
-import { createTelegram } from '../server/telegram';
+import { createTelegram, verifyInitData } from '../server/telegram';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -18,6 +19,26 @@ import { fakePayslipItemsNov, fakePayslipItemsPaid } from './fixtures/fake-paysl
 
 const reg = regJson as Regulation;
 const URL_ = process.env.TEST_DATABASE_URL;
+
+/** initData, как его подписывает Telegram для мини-приложения. */
+function signInitData(token: string, user: { id: number; username?: string }, authDate = Math.floor(Date.now() / 1000)) {
+  const params = new URLSearchParams({ auth_date: String(authDate), query_id: 'AAE', user: JSON.stringify(user) });
+  const check = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  params.set('hash', createHmac('sha256', secret).update(check).digest('hex'));
+  return params.toString();
+}
+
+describe('Мини-приложение Telegram: проверка initData', () => {
+  it('подпись, подделка, срок', () => {
+    const good = signInitData('123:TEST', { id: 42, username: 'pilot' });
+    expect(verifyInitData('123:TEST', good)).toEqual({ id: 42, username: 'pilot' });
+    expect(verifyInitData('999:OTHER', good)).toBeNull();
+    expect(verifyInitData('123:TEST', good.replace('42', '43'))).toBeNull();
+    expect(verifyInitData('123:TEST', signInitData('123:TEST', { id: 42 }, Math.floor(Date.now() / 1000) - 2 * 86400))).toBeNull();
+    expect(verifyInitData('123:TEST', '')).toBeNull();
+  });
+});
 
 describe('Подключение к базе', () => {
   it('TLS — только для облачной базы', () => {
@@ -120,7 +141,11 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     pow: new Pow({ max: 2000, minMs: 0 }),
     registerLimit: 100,
     plan: { trialDays: 7, price: 29000, adminEmails: ['admin@example.com'] },
-    telegram: { username: () => 'crewpay_test_bot', notifyNewUser: async (u) => void notified.push(u.email) },
+    telegram: {
+      username: () => 'crewpay_test_bot',
+      notifyNewUser: async (u) => void notified.push(u.email),
+      verifyInitData: (d) => verifyInitData('123:TEST', d),
+    },
     payments: {
       payme: { merchantId: 'merchant-1', key: 'payme-key' },
       click: { serviceId: '111', merchantId: '222', secretKey: 'click-secret' },
@@ -771,8 +796,23 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       const undoData = added.body.reply_markup.inline_keyboard[0][0].callback_data as string;
       expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights).toHaveLength(1);
 
+      // «🔁 KUF…» — обратного ещё не было: бот просит время.
+      const revData = added.body.reply_markup.inline_keyboard[0][1].callback_data as string;
+      expect(added.body.reply_markup.inline_keyboard[0][1].text).toBe('🔁 DXB-TAS');
+      await click(701, revData);
+      expect(lastText()).toContain('Рейсов DXB-TAS ещё не было');
+
       await click(701, undoData);
       expect(lastText()).toContain('Отменено: 1 рейс');
+
+      // Обратный уже летали → одно нажатие добавляет его с тем же временем.
+      await text(701, `${d.slice(8, 10)}.${d.slice(5, 7)} DXB-TAS 3:04 0:30 5:10`);
+      await text(701, `${d.slice(8, 10)}.${d.slice(5, 7)} TAS-DXB 6:00 3:02 9:42`);
+      const fwd = [...sent].reverse().find((x) => x.method === 'sendMessage' && String(x.body.text).includes('TAS-DXB · 6:00'))!;
+      await click(701, fwd.body.reply_markup.inline_keyboard[0][1].callback_data);
+      expect(lastText()).toContain('DXB-TAS · 3:04 · ночь 0:30 · раб. 5:10');
+      expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights).toHaveLength(3);
+      await removeFlights(db, reg, userId, currentMonth(), (await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights!.map((f) => f.id));
       expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights).toHaveLength(0);
 
       await text(701, '📊 Итог месяца');
@@ -796,5 +836,27 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     } finally {
       fake.close();
     }
+  });
+  it('мини-приложение: вход по initData, привязка Telegram при входе паролем', async () => {
+    cookie = '';
+    const init = signInitData('123:TEST', { id: 8080, username: 'miniapp' });
+    // Telegram ещё не привязан и пользователь не вошёл — просим войти.
+    const no = await call('/api/telegram/webapp', { method: 'POST', json: { initData: init } });
+    expect(no.status).toBe(404);
+    expect((await no.json()).code).toBe('not-linked');
+    expect((await call('/api/telegram/webapp', { method: 'POST', json: { initData: 'hash=bad' } })).status).toBe(401);
+
+    // Вошёл паролем внутри мини-приложения → Telegram привязывается.
+    const r = await register({ email: 'miniapp@example.com', password: 'password1' });
+    cookie = r.headers.get('set-cookie')!.split(';')[0];
+    expect((await call('/api/telegram/webapp', { method: 'POST', json: { initData: init } })).status).toBe(200);
+    expect((await (await call('/api/me')).json()).telegram).toMatchObject({ linked: true, username: 'miniapp' });
+
+    // Следующий раз — без пароля: только initData.
+    cookie = '';
+    const auto = await call('/api/telegram/webapp', { method: 'POST', json: { initData: init } });
+    expect(auto.status).toBe(200);
+    cookie = auto.headers.get('set-cookie')!.split(';')[0];
+    expect((await (await call('/api/me')).json()).user.email).toBe('miniapp@example.com');
   });
 });

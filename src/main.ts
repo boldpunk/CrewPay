@@ -41,6 +41,7 @@ import {
 } from './state';
 import { icon, logoMark } from './ui/icons';
 import { type PowChallenge, type PowSolution, solvePow } from './pow';
+import { haptic, loadTelegram, setTelegram, telegramApp } from './tgapp';
 
 type View = 'calc' | 'flights' | 'history' | 'reference' | 'profile' | 'settings' | 'pro' | 'legal';
 /** guest — не вошёл; pending — ждёт администратора; blocked — доступ закрыт; offline — нет связи и нет сохранённого доступа. */
@@ -179,7 +180,10 @@ function applyTheme() {
   const root = document.documentElement;
   // До открытия доступа состояния расчёта ещё нет — тему берём из сохранённого.
   const theme = (state as AppState | undefined)?.theme ?? savedTheme();
-  if (theme === 'system') root.removeAttribute('data-theme');
+  // В Telegram «как в системе» — значит как в Telegram.
+  const tg = telegramApp();
+  if (theme === 'system' && tg) root.setAttribute('data-theme', tg.colorScheme);
+  else if (theme === 'system') root.removeAttribute('data-theme');
   else root.setAttribute('data-theme', theme);
 }
 
@@ -401,6 +405,18 @@ function renderShell() {
     b.addEventListener('click', () => go(b.dataset.view as View)),
   );
   renderView();
+  syncTelegramChrome();
+}
+
+/** Кнопки Telegram под мини-приложением: «Добавить рейс» на странице рейсов, «Назад» — на остальных. */
+function syncTelegramChrome() {
+  const tg = telegramApp();
+  if (!tg) return;
+  const form = view === 'flights' && access === 'active' && !!document.getElementById('nf-form');
+  const route = draft && draft.from.length === 3 && draft.to.length === 3 ? ` ${draft.from}-${draft.to}` : '';
+  tg.MainButton.setParams({ text: `Добавить рейс${route}`, is_visible: form, is_active: true });
+  if (view !== 'flights' && access === 'active') tg.BackButton.show();
+  else tg.BackButton.hide();
 }
 
 function go(v: View) {
@@ -438,11 +454,29 @@ function renderView() {
   else renderSettings(root);
 }
 
+const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Уведомление с кнопкой «Вернуть» (после удаления свайпом). */
+function undoToast(msg: string, onUndo: () => void) {
+  const t = $('#toast');
+  if (!t) return;
+  t.innerHTML = `${icon('trash')}<span>${esc(msg)}</span><button type="button" class="toast-undo">Вернуть</button>`;
+  t.classList.add('show', 'has-action');
+  t.querySelector('button')!.addEventListener('click', () => {
+    t.classList.remove('show', 'has-action');
+    haptic.tap();
+    onUndo();
+  });
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove('show', 'has-action'), 5000);
+}
+
 let toastTimer = 0;
 function toast(msg: string) {
   const t = $('#toast');
   if (!t) return;
   t.innerHTML = `${icon('check')}<span>${esc(msg)}</span>`;
+  t.classList.remove('has-action');
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => t.classList.remove('show'), 2400);
@@ -1724,14 +1758,43 @@ function newFlightForm(): string {
   const { min, max } = monthBounds(state.month);
   const airports = [...new Set([...routeMemory().keys()].flatMap((r) => r.split('-')))].sort();
   const timeField = (id: 'block' | 'night' | 'duty', label: string, ic: string, ph: string, hint: string) => `
-    <label class="nf-field nf-time" for="nf-${id}">
-      <span class="nf-label">${icon(ic)}${label}</span>
-      <input id="nf-${id}" type="text" inputmode="numeric" autocomplete="off" value="${esc(d[id])}" placeholder="${ph}" data-nf="${id}" />
-      <span class="nf-hint">${hint}</span>
-    </label>`;
+    <div class="nf-field nf-time" data-swipe="${id}">
+      <label class="nf-label" for="nf-${id}">${icon(ic)}${label}</label>
+      <div class="nf-stepper">
+        <button type="button" class="nf-step" data-step="-5" data-for="${id}" aria-label="${label}: минус 5 минут">−</button>
+        <input id="nf-${id}" type="text" inputmode="numeric" autocomplete="off" value="${esc(d[id])}" placeholder="${ph}" data-nf="${id}" />
+        <button type="button" class="nf-step" data-step="5" data-for="${id}" aria-label="${label}: плюс 5 минут">+</button>
+      </div>
+      <span class="nf-hint">${hint} · свайп ← →</span>
+    </div>`;
+  // Быстрый выбор: дни и недавние маршруты — одно нажатие вместо набора.
+  const todayIso = localIso(new Date());
+  const yesterdayIso = localIso(new Date(Date.now() - 864e5));
+  const dayChips = [
+    ['Сегодня', todayIso],
+    ['Вчера', yesterdayIso],
+  ].filter(([, iso]) => iso >= min && iso <= max);
+  const recent = [...routeMemory().values()].reverse().slice(0, 8);
   return `
     <form class="card new-flight" id="nf-form" autocomplete="off" novalidate>
       <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><span class="muted small head-note nf-keys">Tab — следующее поле, Enter — добавить</span></div>
+      ${
+        recent.length || dayChips.length
+          ? `<div class="nf-quick">
+        ${dayChips.length ? `<div class="chip-row" role="group" aria-label="День">${dayChips.map(([t, iso]) => `<button type="button" class="chip day-chip${d.date === iso ? ' active' : ''}" data-day="${iso}">${icon('calendar')}${t}</button>`).join('')}</div>` : ''}
+        ${
+          recent.length
+            ? `<div class="chip-row recent-routes" role="group" aria-label="Недавние маршруты">${recent
+                .map(
+                  (f) =>
+                    `<button type="button" class="chip qr${d.from && `${d.from}-${d.to}` === f.route ? ' active' : ''}" data-qr="${esc(f.route)}"><b>${esc(f.route)}</b><small>${esc(f.block)}${f.night && parseDuration(f.night) > 0 ? ` · ночь ${esc(f.night)}` : ''}</small></button>`,
+                )
+                .join('')}</div>`
+            : ''
+        }
+      </div>`
+          : ''
+      }
       <div class="nf-grid">
         <label class="nf-field nf-date" for="nf-date">
           <span class="nf-label">${icon('calendar')}Дата вылета</span>
@@ -1787,6 +1850,7 @@ function bindNewFlight(root: HTMLElement) {
     err.hidden = false;
     el(focusId).classList.add('invalid');
     el(focusId).focus();
+    haptic.error();
   };
 
   // Время маршрута из прошлых рейсов — если поля ещё пустые.
@@ -1816,6 +1880,7 @@ function bindNewFlight(root: HTMLElement) {
           if (key === 'to') suggest();
           el(key === 'from' ? 'to' : 'block').focus();
         }
+        syncTelegramChrome();
       } else if (key === 'date') d.date = inp.value;
       else if (key !== 'dh') {
         d[key] = inp.value;
@@ -1838,6 +1903,88 @@ function bindNewFlight(root: HTMLElement) {
     });
   });
   el('dh').addEventListener('change', () => (d.dh = el('dh').checked));
+
+  // День одним нажатием.
+  form.querySelectorAll<HTMLButtonElement>('[data-day]').forEach((b) =>
+    b.addEventListener('click', () => {
+      d.date = b.dataset.day!;
+      el('date').value = d.date;
+      form.querySelectorAll('[data-day]').forEach((x) => x.classList.toggle('active', x === b));
+      haptic.tick();
+    }),
+  );
+  // Недавний маршрут: подставляем аэропорты и время прошлого такого же рейса.
+  form.querySelectorAll<HTMLButtonElement>('[data-qr]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const known = routeMemory().get(b.dataset.qr!);
+      if (!known) return;
+      [d.from, d.to] = known.route.split('-');
+      d.block = known.block;
+      d.night = known.night;
+      d.duty = known.duty;
+      d.dh = known.dh;
+      for (const k of ['from', 'to', 'block', 'night', 'duty'] as const) el(k).value = d[k];
+      el('dh').checked = d.dh;
+      form.querySelectorAll('[data-qr]').forEach((x) => x.classList.toggle('active', x === b));
+      err.hidden = true;
+      haptic.tick();
+      syncTelegramChrome();
+    }),
+  );
+  // Время: кнопки ±5 минут и свайп по полю (каждые ~14 px — 5 минут).
+  const setTime = (key: 'block' | 'night' | 'duty', minutes: number) => {
+    const v = Math.max(0, Math.min(20 * 60, Math.round(minutes / 5) * 5));
+    const s = v ? formatDuration(v) : '';
+    if (s === d[key]) return;
+    d[key] = s;
+    el(key).value = s;
+    el(key).classList.remove('invalid');
+    haptic.tick();
+  };
+  const minutesOf = (key: 'block' | 'night' | 'duty') => {
+    const m = parseDuration(autoColon(el(key).value));
+    return Number.isFinite(m) ? m : 0;
+  };
+  form.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
+    const key = b.dataset.for as 'block' | 'night' | 'duty';
+    b.addEventListener('click', () => setTime(key, minutesOf(key) + Number(b.dataset.step)));
+  });
+  form.querySelectorAll<HTMLElement>('[data-swipe]').forEach((box) => {
+    const key = box.dataset.swipe as 'block' | 'night' | 'duty';
+    let x0 = 0;
+    let start = 0;
+    let dragging = false;
+    let id: number | null = null;
+    box.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('.nf-step')) return;
+      id = e.pointerId;
+      x0 = e.clientX;
+      start = minutesOf(key);
+      dragging = false;
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (id !== e.pointerId) return;
+      const dx = e.clientX - x0;
+      if (!dragging && Math.abs(dx) < 8) return;
+      if (!dragging) {
+        dragging = true;
+        box.classList.add('swiping');
+        box.setPointerCapture(e.pointerId);
+        el(key).blur();
+      }
+      setTime(key, start + Math.round(dx / 14) * 5);
+    });
+    const end = (e: PointerEvent) => {
+      if (id !== e.pointerId) return;
+      id = null;
+      if (dragging) {
+        e.preventDefault();
+        box.classList.remove('swiping');
+      }
+    };
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+  });
   $('#nf-swap', root)?.addEventListener('click', () => {
     [d.from, d.to] = [d.to, d.from];
     el('from').value = d.from;
@@ -1975,6 +2122,7 @@ function renderFlights(root: HTMLElement) {
     </section>`;
 
   bindFlights(root);
+  syncTelegramChrome();
 }
 
 function refreshFlightSummary(root: HTMLElement) {
@@ -2012,6 +2160,7 @@ function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusFie
   const added = items.map((x) => ({ ...x, id: newId() }));
   p.flights.push(...added);
   commitFlights(root, true);
+  haptic.ok();
   if (focusField && added.length === 1)
     $<HTMLInputElement>(`.flight[data-id="${added[0].id}"] [data-f="${focusField}"]`, root)?.focus();
 }
@@ -2099,6 +2248,63 @@ function bindFlights(root: HTMLElement) {
     },
     true,
   );
+
+  // Свайп влево по рейсу — удалить (с возможностью вернуть).
+  list?.querySelectorAll<HTMLElement>('li.flight').forEach((li) => {
+    let x0 = 0;
+    let y0 = 0;
+    let dx = 0;
+    let id: number | null = null;
+    let swiping = false;
+    li.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('input, button, select, textarea')) return;
+      id = e.pointerId;
+      x0 = e.clientX;
+      y0 = e.clientY;
+      dx = 0;
+      swiping = false;
+    });
+    li.addEventListener('pointermove', (e) => {
+      if (id !== e.pointerId) return;
+      dx = Math.min(0, e.clientX - x0);
+      if (!swiping) {
+        if (Math.abs(e.clientY - y0) > 12) return void (id = null); // это прокрутка
+        if (dx > -10) return;
+        swiping = true;
+        li.setPointerCapture(e.pointerId);
+        li.classList.add('swiping');
+      }
+      li.style.transform = `translateX(${dx}px)`;
+      li.classList.toggle('will-delete', dx < -li.offsetWidth * 0.35);
+    });
+    const end = (e: PointerEvent) => {
+      if (id !== e.pointerId) return;
+      id = null;
+      if (!swiping) return;
+      li.classList.remove('swiping');
+      if (dx < -li.offsetWidth * 0.35) {
+        const p = period();
+        const f = p.flights.find((x) => x.id === li.dataset.id);
+        if (!f) return;
+        haptic.warn();
+        li.classList.add('removing');
+        setTimeout(() => {
+          p.flights = p.flights.filter((x) => x.id !== f.id);
+          if (!p.flights.length) syncFlightsToPeriod(p);
+          commitFlights(root, true);
+          undoToast(`Удалён ${f.route || 'рейс'}`, () => {
+            p.flights.push(f);
+            commitFlights(root, true);
+          });
+        }, 180);
+      } else {
+        li.style.transform = '';
+        li.classList.remove('will-delete');
+      }
+    };
+    li.addEventListener('pointerup', end);
+    li.addEventListener('pointercancel', end);
+  });
 
   list?.addEventListener('click', async (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
@@ -3020,8 +3226,10 @@ function bindAuth(root: HTMLElement) {
         btn.textContent = 'Проверка…';
         await registerWithPow({ email, password, name: String(fd.get('name') ?? '').trim(), website: String(fd.get('website') ?? ''), accept: true });
       } else await api.login(email, password);
+      const tgApp = telegramApp();
+      if (tgApp) await api.telegramWebapp(tgApp.initData).catch(() => {});
       await loadAccount();
-      if (access === 'active' && view === 'legal') view = 'calc';
+      if (access === 'active' && view === 'legal') view = tgApp ? 'flights' : 'calc';
       renderShell();
       toast(access === 'active' ? (authMode === 'register' ? 'Аккаунт создан' : 'Вы вошли') : authMode === 'register' ? 'Заявка отправлена' : 'Вы вошли');
     } catch (ex) {
@@ -3717,7 +3925,8 @@ function cloudSaveSoon() {
     const month = state.month;
     const snapshot = structuredClone({ norm: state.norm, periods: state.periods, extras: state.extras, settings: state.settings });
     try {
-      const r = await api.saveMonth(month, snapshot, state.payslip?.id ?? null);
+      const r = await api.saveMonth(month, snapshot, state.payslip?.id ?? null, true);
+      if (r.totals.errors) return;
       const entry: HistoryEntry = {
         month,
         savedAt: new Date().toISOString(),
@@ -3783,7 +3992,8 @@ async function loadAccount() {
     applyServerProfile(me.profile);
     const { months } = await api.months();
     mergeServerFlights(months);
-    history = months.map((m) => {
+    // Черновики (журнал рейсов без заполненного расчёта) в историю не попадают.
+    history = months.filter((m) => !m.totals.errors).map((m) => {
       const st = m.state as HistoryEntry['state'];
       return {
         month: m.month,
@@ -3824,6 +4034,18 @@ declare global {
 }
 
 async function boot() {
+  const tg = await loadTelegram();
+  setTelegram(tg);
+  if (tg) {
+    document.body.classList.add('tg');
+    view = 'flights';
+    tg.MainButton.onClick(() => {
+      const f = document.getElementById('nf-form') as HTMLFormElement | null;
+      if (f) f.requestSubmit();
+      else go('flights');
+    });
+    tg.BackButton.onClick(() => go('flights'));
+  }
   history = loadHistory();
   profile = loadProfile();
   salaries = loadSalaries();
@@ -3850,6 +4072,8 @@ async function boot() {
   } else {
     serverUp = await api.available();
     if (serverUp) {
+      // В Telegram входим сами — по подписанным данным Telegram, без пароля.
+      if (tg && !(await api.me().catch(() => null))) await api.telegramWebapp(tg.initData).catch(() => {});
       api.planInfo().then((i) => {
         planInfo = i;
         if (view === 'legal') renderView();

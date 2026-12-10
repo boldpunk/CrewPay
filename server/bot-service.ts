@@ -235,6 +235,18 @@ export async function addFlightsFromText(db: DB, reg: Regulation, userId: string
   return res;
 }
 
+/** Последний рейс по каждому маршруту — чтобы подставлять время (обратный рейс, повтор). */
+export async function routeMemory(db: DB, userId: string): Promise<Map<string, FlightForm>> {
+  const rows = await db.select({ state: months.state }).from(months).where(eq(months.userId, userId));
+  const all = rows
+    .flatMap((r) => ((r.state as MonthState).periods ?? []).flatMap((p) => p.flights ?? []))
+    .filter((f) => f.route && f.block)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const mem = new Map<string, FlightForm>();
+  for (const f of all) mem.set(f.route.toUpperCase(), f);
+  return mem;
+}
+
 /** Удалить рейсы по id (кнопка «Отменить» или удаление из списка). */
 export async function removeFlights(db: DB, reg: Regulation, userId: string, month: string, ids: string[]): Promise<number> {
   const m = await loadMonth(db, userId, month);

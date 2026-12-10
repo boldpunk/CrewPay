@@ -50,6 +50,7 @@ const telegram = BOT_TOKEN
       admins: new Set(adminEmails),
       trialDays,
       siteUrl: process.env.SITE_URL || publicUrl || 'https://crewpay.uz',
+      webAppUrl: publicUrl ? `${publicUrl}/?app=tg` : null,
     })
   : null;
 

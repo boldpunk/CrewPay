@@ -52,6 +52,8 @@ export interface AppOptions {
   /** Telegram-бот: имя для ссылок и уведомление администраторов о регистрации. */
   telegram?: {
     username: () => string | null;
+    /** Проверка initData мини-приложения → пользователь Telegram. */
+    verifyInitData?: (initData: string) => { id: number; username?: string } | null;
     notifyNewUser: (u: { id: string; email: string; name: string }) => Promise<void>;
   };
 }
@@ -118,16 +120,22 @@ export function createApp(opts: AppOptions) {
     return `${proto}://${host}`;
   };
 
-  const setSession = (c: Context, token: string) =>
+  // В Telegram Web мини-приложение открывается во фрейме — там cookie нужен SameSite=None (только с Secure).
+  const setSession = (c: Context, token: string, crossSite = false) =>
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
       secure: opts.secureCookies ?? false,
-      sameSite: 'Lax',
+      sameSite: crossSite && opts.secureCookies ? 'None' : 'Lax',
       path: '/',
       maxAge: SESSION_DAYS * 86400,
     });
 
-  const strict = secureHeaders({ crossOriginResourcePolicy: 'same-origin' });
+  // Сайт можно показать только у себя и внутри Telegram (мини-приложение в Telegram Web — во фрейме).
+  const frames = {
+    xFrameOptions: false,
+    contentSecurityPolicy: { frameAncestors: ["'self'", 'https://web.telegram.org', 'https://*.telegram.org'] },
+  };
+  const strict = secureHeaders({ crossOriginResourcePolicy: 'same-origin', ...frames });
   // Картинку превью и иконки показывают чужие сайты и мессенджеры.
   const shared = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
   const SHARED = new Set(['/og.png', '/icon.svg', '/icon-192.png', '/icon-512.png']);
@@ -311,6 +319,27 @@ export function createApp(opts: AppOptions) {
     if (!bot) throw new HttpError(400, 'Бот пока не подключён к сайту');
     const code = await createLinkCode(db, u.id);
     return c.json({ url: `https://t.me/${bot}?start=${code}` });
+  });
+
+  // Мини-приложение в Telegram: вход по подписанным данным Telegram, без пароля.
+  // Telegram ещё не привязан, но пользователь вошёл паролем внутри мини-приложения — привязываем.
+  app.post('/api/telegram/webapp', bodyLimit({ maxSize: 8 * 1024 }), async (c) => {
+    const body = z.object({ initData: z.string().max(4096) }).parse(await c.req.json());
+    const tg = opts.telegram?.verifyInitData?.(body.initData);
+    if (!tg) throw new HttpError(401, 'Откройте приложение из Telegram заново');
+    let [u] = await db.select({ id: users.id }).from(users).where(eq(users.telegramId, tg.id)).limit(1);
+    const current = c.get('user');
+    if (!u && current) {
+      await db.update(users).set({ telegramId: null, telegramUsername: null }).where(eq(users.telegramId, tg.id));
+      await db.update(users).set({ telegramId: tg.id, telegramUsername: tg.username ?? null }).where(eq(users.id, current.id));
+      u = { id: current.id };
+    }
+    if (!u) throw new HttpError(404, 'Войдите в аккаунт CrewPay — Telegram привяжется сам', 'not-linked');
+    if (!current || current.id !== u.id) {
+      const s = await createSession(db, u.id);
+      setSession(c, s.token, true);
+    }
+    return c.json({ ok: true });
   });
 
   app.delete('/api/telegram', async (c) => {
@@ -497,8 +526,10 @@ export function createApp(opts: AppOptions) {
     const body = z.object({ state: stateSchema, payslipId: z.string().uuid().nullable().optional() }).parse(await c.req.json());
     const reg = await opts.regulation();
     // Итоги считает сервер — им можно доверять в истории и отчётах.
-    const totals = totalsOf(reg, month, body.state);
-    if ('errors' in totals) throw new HttpError(422, totals.errors!.join(' '));
+    // Черновик (?draft=1, автосохранение журнала рейсов) сохраняется и без итогов, пока расчёт не заполнен.
+    const computed = totalsOf(reg, month, body.state);
+    if ('errors' in computed && c.req.query('draft') !== '1') throw new HttpError(422, computed.errors!.join(' '));
+    const totals = 'errors' in computed ? { total: 0, net: 0, tax: 0, piece: 0, time: 0, extras: 0, errors: computed.errors } : computed;
     let payslipId = body.payslipId ?? null;
     if (payslipId) {
       const own = await db.select({ id: payslips.id }).from(payslips).where(and(eq(payslips.id, payslipId), eq(payslips.userId, u.id))).limit(1);

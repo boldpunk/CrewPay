@@ -1,6 +1,6 @@
 // Telegram-бот CrewPay: тот же аккаунт, те же расчёты, что на сайте.
 // Работает через вебхук (POST /telegram/webhook) — несколько экземпляров и перезапуски не мешают друг другу.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { Bot, type BotConfig, type Context, InlineKeyboard, InputFile, Keyboard } from 'grammy';
 import { findPosition } from '../src/calc/engine';
@@ -18,6 +18,7 @@ import {
   monthName,
   redeemLinkCode,
   removeFlights,
+  routeMemory,
   shiftMonth,
   unlinkTelegram,
   userByTelegram,
@@ -36,6 +37,8 @@ export interface TelegramOptions {
   admins: Set<string>;
   trialDays: number;
   siteUrl: string;
+  /** Адрес мини-приложения (журнал рейсов в Telegram); null — кнопок мини-приложения нет. */
+  webAppUrl?: string | null;
   /** Для тестов: свой адрес Bot API и готовые данные бота. */
   botConfig?: BotConfig<Context>;
 }
@@ -47,7 +50,7 @@ const BTN = {
   help: '❓ Помощь',
 } as const;
 
-const mainKeyboard = new Keyboard().text(BTN.month).text(BTN.flights).row().text(BTN.pdf).text(BTN.help).resized().persistent();
+const ADD = '✈️ Добавить рейс';
 
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
@@ -60,6 +63,33 @@ function flightLine(f: FlightForm): string {
   return `${f.dh ? 'DH ' : ''}${parts.join(' · ')}`;
 }
 
+/**
+ * Проверка данных Telegram Mini App (initData): подпись HMAC от токена бота и свежесть.
+ * Возвращает id пользователя Telegram или null.
+ */
+export function verifyInitData(token: string, initData: string, maxAgeSec = 24 * 3600, now = Date.now()): { id: number; username?: string } | null {
+  if (!initData || initData.length > 4096) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) return null;
+  params.delete('hash');
+  const check = [...params.entries()]
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  const expected = createHmac('sha256', secret).update(check).digest('hex');
+  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(hash))) return null;
+  const authDate = Number(params.get('auth_date'));
+  if (!Number.isFinite(authDate) || now / 1000 - authDate > maxAgeSec) return null;
+  try {
+    const user = JSON.parse(params.get('user') ?? 'null') as { id?: number; username?: string } | null;
+    return user && Number.isSafeInteger(user.id) ? { id: user.id!, username: user.username } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Секрет вебхука выводится из токена: Telegram присылает его в заголовке, чужие запросы отбрасываются. */
 export function webhookSecret(token: string): string {
   return createHash('sha256').update(`crewpay-webhook:${token}`).digest('hex');
@@ -67,9 +97,19 @@ export function webhookSecret(token: string): string {
 
 export function createTelegram(o: TelegramOptions) {
   const bot = new Bot(o.token, o.botConfig);
+  const app = o.webAppUrl ?? null;
+  // Главная кнопка — мини-приложение: дата, маршрут и время кнопками и свайпами.
+  const mainKeyboard = (app ? new Keyboard().webApp(ADD, app).row() : new Keyboard())
+    .text(BTN.month)
+    .text(BTN.flights)
+    .row()
+    .text(BTN.pdf)
+    .text(BTN.help)
+    .resized()
+    .persistent();
   const site = o.siteUrl.replace(/\/$/, '');
   /** «Отменить» после добавления: короткий ключ → какие рейсы убрать (callback_data ограничена 64 байтами). */
-  const undo = new Map<string, { userId: string; month: string; ids: string[]; at: number }>();
+  const undo = new Map<string, { userId: string; month: string; ids: string[]; at: number; last?: FlightForm }>();
 
   const linkHint = () =>
     new InlineKeyboard().url('Открыть CrewPay', `${site}/`);
@@ -110,7 +150,8 @@ export function createTelegram(o: TelegramOptions) {
 
   const help = () =>
     [
-      '<b>Как добавить рейс</b> — просто напишите его:',
+      ...(app ? [`<b>${ADD}</b> — журнал прямо в Telegram: недавние маршруты одним нажатием, время свайпом, обратный рейс кнопкой.`, ''] : []),
+      '<b>Или просто напишите рейс:</b>',
       '<code>05.12 TAS-DXB 6:00 3:02 9:42</code>',
       'дата, маршрут, полётное, ночные, рабочее. Можно без даты (будет сегодня) и сразу несколько строк.',
       'Перелёт пассажиром: <code>DH DXB-TAS 4:10</code>',
@@ -367,6 +408,45 @@ export function createTelegram(o: TelegramOptions) {
 
   // ---------- рейсы сообщением ----------
 
+  async function replyAdded(ctx: Context, u: BotUser, r: Awaited<ReturnType<typeof addFlightsFromText>>) {
+    const reg = await o.regulation();
+    for (const a of r.added) {
+      const m = await loadMonth(o.db, u.id, a.month);
+      const v = m ? viewMonth(reg, a.month, m.state) : null;
+      const lines = [`✅ ${a.flights.length === 1 ? 'Добавлен рейс' : `Добавлено ${a.flights.length} ${plural(a.flights.length)}`} · ${monthName(a.month)}`];
+      a.flights.forEach((f) => lines.push(flightLine(f)));
+      if (v) {
+        lines.push('', `За месяц: ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`);
+        if (!v.result.errors.length) lines.push(`💰 К выплате ≈ <b>${money(v.result.net)} сум</b>`);
+      }
+      const key = randomBytes(6).toString('base64url');
+      const last = a.flights[a.flights.length - 1];
+      undo.set(key, { userId: u.id, month: a.month, ids: a.flights.map((f) => f.id), at: Date.now(), last });
+      const kb = new InlineKeyboard().text('↩️ Отменить', `u:${key}`);
+      if (last.route.includes('-')) kb.text(`🔁 ${last.route.split('-').reverse().join('-')}`, `r:${key}`);
+      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML', reply_markup: kb, link_preview_options: { is_disabled: true } });
+    }
+    if (r.rejected.length)
+      await ctx.reply(`Не добавлено:\n${r.rejected.slice(0, 10).map((x) => `• ${esc(x.line)} — ${esc(x.reason)}`).join('\n')}`, { parse_mode: 'HTML' });
+  }
+
+  // «🔁 Обратный рейс»: тот же день, маршрут наоборот, время — из прошлого такого же рейса.
+  bot.callbackQuery(/^r:([\w-]{6,16})$/, async (ctx) => {
+    const u = await who(ctx);
+    const item = undo.get(ctx.match[1]);
+    if (!u || !item?.last || item.userId !== u.id) return ctx.answerCallbackQuery({ text: 'Кнопка устарела — напишите рейс сообщением' });
+    const back = item.last.route.split('-').reverse().join('-');
+    const known = (await routeMemory(o.db, u.id)).get(back);
+    if (!known) {
+      await ctx.answerCallbackQuery();
+      const kb = app ? new InlineKeyboard().webApp(ADD, app) : undefined;
+      return ctx.reply(`Рейсов ${back} ещё не было — напишите время: <code>${dm(item.last.date)} ${back} 3:00</code>`, { parse_mode: 'HTML', reply_markup: kb });
+    }
+    await ctx.answerCallbackQuery({ text: `Добавляю ${back}` });
+    const line = `${dm(item.last.date)} ${back} ${known.block} ${known.night || '0:00'} ${known.duty || ''} ${known.dh ? 'DH' : ''}`.trim();
+    await replyAdded(ctx, u, await addFlightsFromText(o.db, await o.regulation(), u.id, line));
+  });
+
   bot.on('message:text', async (ctx) => {
     const text = ctx.message.text;
     if (text.startsWith('/')) return ctx.reply('Не знаю такой команды. /help — что умеет бот.');
@@ -381,21 +461,7 @@ export function createTelegram(o: TelegramOptions) {
         : `Не понял. Пример: <code>05.12 TAS-DXB 6:00 3:02 9:42</code>${r.rejected[0] ? `\n(${esc(r.rejected[0].reason)})` : ''}`;
       return ctx.reply(why, { parse_mode: 'HTML', reply_markup: r.needSetup ? linkHint() : undefined });
     }
-    for (const a of r.added) {
-      const m = await loadMonth(o.db, u.id, a.month);
-      const v = m ? viewMonth(reg, a.month, m.state) : null;
-      const lines = [`✅ ${a.flights.length === 1 ? 'Добавлен рейс' : `Добавлено ${a.flights.length} ${plural(a.flights.length)}`} · ${monthName(a.month)}`];
-      a.flights.forEach((f) => lines.push(flightLine(f)));
-      if (v) {
-        lines.push('', `За месяц: ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`);
-        if (!v.result.errors.length) lines.push(`💰 К выплате ≈ <b>${money(v.result.net)} сум</b>`);
-      }
-      const key = randomBytes(6).toString('base64url');
-      undo.set(key, { userId: u.id, month: a.month, ids: a.flights.map((f) => f.id), at: Date.now() });
-      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('↩️ Отменить', `u:${key}`), link_preview_options: { is_disabled: true } });
-    }
-    if (r.rejected.length)
-      await ctx.reply(`Не добавлено:\n${r.rejected.slice(0, 10).map((x) => `• ${esc(x.line)} — ${esc(x.reason)}`).join('\n')}`, { parse_mode: 'HTML' });
+    await replyAdded(ctx, u, r);
     // Старые ключи отмены больше часа не нужны.
     for (const [k, v] of undo) if (Date.now() - v.at > 3600_000) undo.delete(k);
   });
@@ -403,8 +469,16 @@ export function createTelegram(o: TelegramOptions) {
   return {
     bot,
     notifyNewUser,
+    verifyInitData: (initData: string) => verifyInitData(o.token, initData),
     /** Имя бота для ссылок t.me/<имя>; известно после init(). */
-    username: () => bot.botInfo?.username ?? null,
+    // До успешного init() (или если Telegram недоступен) grammY бросает исключение — сайт от этого падать не должен.
+    username: () => {
+      try {
+        return bot.botInfo.username ?? null;
+      } catch {
+        return null;
+      }
+    },
     async init(webhookUrl: string | null) {
       await bot.init();
       await bot.api.setMyCommands([
@@ -413,6 +487,8 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'pdf', description: 'PDF-отчёт' },
         { command: 'help', description: 'Как пользоваться' },
       ]);
+      if (app)
+        await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Журнал', web_app: { url: app } } }).catch((e) => console.error('telegram menu:', e));
       if (webhookUrl) {
         await bot.api.setWebhook(webhookUrl, { secret_token: webhookSecret(o.token), allowed_updates: ['message', 'callback_query'] });
         console.log(`telegram: @${bot.botInfo.username}, вебхук ${webhookUrl}`);
