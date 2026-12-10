@@ -4238,3 +4238,38 @@ body.tg .nf-keys {
 body.tg .nf-actions .btn.primary {
   display: none;
 }
+
+/* Поля ввода не выходят за края (iOS Safari задаёт дате и времени собственную ширину). */
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
+input[type='date'],
+input[type='time'],
+input[type='month'] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-height: 1.5em;
+}
+
+input[type='date']::-webkit-date-and-time-value,
+input[type='month']::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
+}
+
+.nf-field,
+.nf-grid > *,
+.nf-route > *,
+.fl-top > *,
+.fl-times > *,
+.field,
+.input-wrap {
+  min-width: 0;
+}
