@@ -5,12 +5,14 @@ import { num, parseHours } from '../src/calc/format';
 import { paymentSchedule } from '../src/calc/paydates';
 import { DEFAULT_SETTINGS, type PeriodInput, type Regulation, type Settings } from '../src/calc/types';
 
+// Положение изд. 1, рев. 10 (с 01.03.2026). Колонки табл. 2-1/2-2: А-319/320/321, А-330, Б-757, Б-767, спецрейсы.
 const reg = regJson as Regulation;
-const A319 = 0;
-const A320 = 1;
-const A330 = 2;
-const B757 = 3;
-const B767 = 4;
+const A320 = 0;
+const A330 = 1;
+const B757 = 2;
+const B767 = 3;
+const SPECIAL = 4;
+const S = 1_050_000;
 
 function pilot(overrides: Partial<PeriodInput> = {}): PeriodInput {
   return {
@@ -25,7 +27,7 @@ function pilot(overrides: Partial<PeriodInput> = {}): PeriodInput {
     worked: 22,
     statusId: 'full',
     salary: 0,
-    rate: 1_050_000,
+    rate: S,
     ...overrides,
   };
 }
@@ -41,163 +43,164 @@ function run(p: PeriodInput, settings: Settings = DEFAULT_SETTINGS, norm = 22) {
 function amounts(p: PeriodInput, settings?: Settings) {
   const r = run(p, settings);
   expect(r.errors).toEqual([]);
-  return Object.fromEntries(r.periods[0].lines.map((l) => [l.ref, l.amount]));
+  return Object.fromEntries(r.periods[0].lines.map((l) => [l.title, l.amount]));
 }
 
-describe('Контрольные примеры ТЗ (раздел 6) — приёмочные тесты', () => {
+describe('Бортпроводники (разд. 3 — без изменений в рев. 10)', () => {
   it('Бортпроводник-инструктор, 60 ч / 20 ночь → 20 482 000', () => {
     const a = amounts(cabin({ positionId: 'fa-instructor' }));
-    expect(a['п. 3.7']).toBe(17_556_000);
-    expect(a['п. 3.8']).toBe(2_926_000);
+    expect(a['Налёт до 70 ч']).toBe(17_556_000);
+    expect(a['Ночной налёт']).toBe(2_926_000);
     expect(run(cabin({ positionId: 'fa-instructor' })).total).toBe(20_482_000);
   });
 
   it('Бортпроводник-бригадир, 60 ч / 20 ночь → 17 402 000', () => {
     const a = amounts(cabin({ positionId: 'fa-purser' }));
-    expect(a['п. 3.7']).toBe(14_916_000);
-    expect(a['п. 3.8']).toBe(2_486_000);
+    expect(a['Налёт до 70 ч']).toBe(14_916_000);
+    expect(a['Ночной налёт']).toBe(2_486_000);
     expect(run(cabin({ positionId: 'fa-purser' })).total).toBe(17_402_000);
   });
 
-  it('Пилот-инструктор, A-320, 60 ч / 20 ночь → 63 787 500', () => {
-    const a = amounts(pilot());
-    expect(a['п. 2.6']).toBe(55_282_500);
-    expect(a['п. 2.8']).toBeUndefined();
-    expect(a['п. 2.10']).toBe(8_505_000);
-    expect(run(pilot()).total).toBe(63_787_500);
+  it('ступени 70 / 100 ч и санитарная норма (п. 3.8, 3.8.1, 3.11)', () => {
+    const r = run(cabin({ hours: 110, nightHours: 0 }));
+    const byRef = Object.fromEntries(r.periods[0].lines.map((l) => [l.ref, l.amount]));
+    expect(byRef['п. 3.8']).toBe(220_000 * 70);
+    expect(byRef['п. 3.8.1']).toBeCloseTo(220_000 * 0.65 * 30, 4);
+    expect(byRef['п. 3.11']).toBeCloseTo(220_000 * 2 * 10, 4);
   });
 
-  it('Пилот-инструктор, A-319, 60 ч / 20 ночь → 69 300 000', () => {
-    const a = amounts(pilot({ aircraft: A319 }));
-    expect(a['п. 2.6']).toBe(60_060_000);
-    expect(a['п. 2.10']).toBe(9_240_000);
-    expect(run(pilot({ aircraft: A319 })).total).toBe(69_300_000);
-  });
-
-  it('Пилот-инструктор, A-320, 90 ч / 20 ночь → 103 425 000', () => {
-    const a = amounts(pilot({ hours: 90 }));
-    expect(a['п. 2.6']).toBe(55_282_500);
-    expect(a['п. 2.8']).toBe(39_637_500);
-    expect(a['п. 2.10']).toBe(8_505_000);
-    expect(run(pilot({ hours: 90 })).total).toBe(103_425_000);
-  });
-
-  it('КВС с допуском тренировок, A-320, 60 ч / 20 ночь → 43 890 000', () => {
-    const p = pilot({ positionId: 'captain-training' });
-    const a = amounts(p);
-    expect(a['п. 2.6']).toBe(21_000_000);
-    expect(a['п. 2.8']).toBe(18_690_000);
-    expect(a['п. 2.10']).toBe(4_200_000);
-    expect(run(p).total).toBe(43_890_000);
-  });
-});
-
-describe('ЧЛЭ с гарантированным налётом', () => {
-  it('свыше 94,5 ч: ×2,0 заменяет оплату сверх гарантии (по умолчанию)', () => {
-    const a = amounts(pilot({ positionId: 'captain', hours: 100, nightHours: 0 }));
-    // S=1 050 000, k1=0,37, k5=1,68, G=50
-    expect(a['п. 2.6']).toBe(1_050_000 * 0.37 * 50);
-    expect(a['п. 2.8']).toBeCloseTo(1_050_000 * 1.68 * 44.5, 4);
-    expect(a['п. 2.12']).toBeCloseTo(1_050_000 * 2 * 1.68 * 5.5, 4);
-  });
-
-  it('свыше 94,5 ч: режим «доплата поверх»', () => {
-    const a = amounts(pilot({ positionId: 'captain', hours: 100, nightHours: 0 }), {
-      ...DEFAULT_SETTINGS,
-      over94Mode: 'additive',
-    });
-    expect(a['п. 2.8']).toBeCloseTo(1_050_000 * 1.68 * 50, 4);
-    expect(a['п. 2.12']).toBeCloseTo(1_050_000 * 2 * 1.68 * 5.5, 4);
-  });
-
-  it('ровно 94,5 ч — без доплаты п. 2.12', () => {
-    const a = amounts(pilot({ hours: 94.5, nightHours: 0 }));
-    expect(a['п. 2.12']).toBeUndefined();
-    expect(a['п. 2.8']).toBeCloseTo(1_050_000 * 1.51 * 29.5, 4);
-  });
-
-  it('праздничные часы — доплата ×1 по коэф. табл. 2-1; ночь в праздник исключается из ночных', () => {
-    const a = amounts(pilot({ hours: 60, nightHours: 20, holidayHours: 10, nightHolidayHours: 4 }));
-    expect(a['п. 2.10']).toBeCloseTo(1_050_000 * 0.81 * 0.5 * 16, 4);
-    expect(a['п. 2.11']).toBeCloseTo(1_050_000 * 0.81 * 10, 4);
-  });
-
-  it('гарантия пропорциональна отработанному времени', () => {
-    const r = run(pilot({ hours: 40, nightHours: 0, worked: 11 }));
-    expect(r.periods[0].lines[0].amount).toBeCloseTo(1_050_000 * 0.81 * 32.5, 4);
-  });
-
-  it('статус «до допуска» ×0,5 и «до 1000 ч» ×0,75', () => {
-    expect(run(pilot({ statusId: 'before' })).total).toBe(Math.round(63_787_500 * 0.5));
-    expect(run(pilot({ statusId: 'under1000' })).total).toBe(Math.round(63_787_500 * 0.75));
-  });
-
-  it('налёт 0 ч — сдельная часть 0 (п. 4.2), оклад платится', () => {
-    const r = run(pilot({ hours: 0, nightHours: 0, salary: 5_000_000 }));
-    expect(r.piece).toBe(0);
-    expect(r.time).toBe(5_000_000);
-    expect(r.total).toBe(5_000_000);
-  });
-
-  it('прочерк в табл. 2-1 — ошибка', () => {
-    const r = run(pilot({ positionId: 'captain', aircraft: A319 }));
-    expect(r.errors.length).toBe(1);
-    expect(r.total).toBe(0);
-  });
-
-  it('пилот-инструктор на B-757: прочерк в 2-5 — гарантия платится, сверх гарантии нет, предупреждение', () => {
-    const r = run(pilot({ aircraft: B757, hours: 80, nightHours: 0 }));
-    expect(r.errors).toEqual([]);
-    expect(r.periods[0].lines.map((l) => l.ref)).toEqual(['п. 2.6']);
-    expect(r.warnings.length).toBe(1);
-  });
-
-  it('доступные типы ВС фильтруются по прочеркам', () => {
-    expect(availableAircraft(reg, findPosition(reg, 'pilot', 'pilot-examiner'))).toEqual([A330, B767]);
-    expect(availableAircraft(reg, findPosition(reg, 'pilot', 'pilot-instructor'))).toEqual([0, 1, 2, 3, 4]);
-    expect(availableAircraft(reg, findPosition(reg, 'pilot', 'technical-pilot'))).toEqual([A320, A330, B767]);
-  });
-});
-
-describe('ЧЛЭ с нормативным налётом (п. 2.7)', () => {
-  it('норматив выполнен → S × 3,34 × 20', () => {
-    const r = run(pilot({ positionId: 'pilot-inspector', hours: 25, nightHours: 10, holidayHours: 5 }));
-    expect(r.periods[0].lines.filter((l) => l.part === 'piece').map((l) => l.amount)).toEqual([
-      1_050_000 * 3.34 * 20,
-    ]);
-  });
-
-  it('норматив не выполнен → 0 и предупреждение', () => {
-    const r = run(pilot({ positionId: 'pilot-inspector', hours: 19.9, nightHours: 0 }));
-    expect(r.piece).toBe(0);
-    expect(r.warnings.length).toBe(1);
-  });
-
-  it('норматив пропорционален отработанному времени', () => {
-    const r = run(pilot({ positionId: 'technical-pilot', hours: 10, nightHours: 0, worked: 11 }));
-    expect(r.piece).toBeCloseTo(1_050_000 * 3.34 * 10, 4);
-  });
-});
-
-describe('ЧКЭ', () => {
-  it('ступени 70 / 100 ч и санитарная норма', () => {
-    const a = amounts(cabin({ hours: 110, nightHours: 0 }));
-    expect(a['п. 3.7']).toBe(220_000 * 70);
-    expect(a['п. 3.7.1']).toBeCloseTo(220_000 * 0.65 * 30, 4);
-    expect(a['п. 3.10']).toBeCloseTo(220_000 * 2 * 10, 4);
-  });
-
-  it('должности п. 3.2 — сдельная часть 0, предупреждение при налёте > 30 ч', () => {
+  it('должности п. 3.5 — налёт до 30 ч в окладе, сдельной части нет', () => {
     const r = run(cabin({ positionId: 'fa-methodist', hours: 35, nightHours: 0, salary: 4_000_000 }));
     expect(r.piece).toBe(0);
     expect(r.total).toBe(4_000_000);
     expect(r.warnings.length).toBe(1);
   });
 
+  it('фиксированный оклад: старший бортпроводник-инструктор, CRM, инспектор', () => {
+    for (const id of ['fa-senior-instructor', 'fa-crm', 'fa-quality-inspector', 'cabin-management']) {
+      const r = run(cabin({ positionId: id, salary: 5_000_000 }));
+      expect(r.errors).toEqual([]);
+      expect(r.piece).toBe(0);
+    }
+  });
+});
+
+describe('Пилоты: гарантированный налёт (п. 2.8–2.10, табл. 2-1, 2-2)', () => {
+  it('Пилот-инструктор, А-320, 60 ч / 20 ночь: гарантия 60 ч + гарантированная ночь 50 ч → 74 970 000', () => {
+    const a = amounts(pilot());
+    expect(a['Гарантированный налёт']).toBe(S * 0.84 * 60);
+    expect(a['Гарантированное ночное время']).toBe(S * 0.84 * 0.5 * 50);
+    expect(a['Сверх гарантии']).toBeUndefined();
+    expect(run(pilot()).total).toBe(74_970_000);
+  });
+
+  it('Пилот-инструктор, А-320, 90 ч: сверх гарантии по 2-2 (1,65) → 126 945 000', () => {
+    const a = amounts(pilot({ hours: 90 }));
+    expect(a['Сверх гарантии']).toBe(S * 1.65 * 30);
+    expect(run(pilot({ hours: 90 })).total).toBe(126_945_000);
+  });
+
+  it('Пилот-инструктор на спецрейсах: гарантия 75 ч, коэф. 0,90 → 94 500 000', () => {
+    const a = amounts(pilot({ aircraft: SPECIAL }));
+    expect(a['Гарантированный налёт']).toBe(S * 0.9 * 75);
+    expect(run(pilot({ aircraft: SPECIAL })).total).toBe(94_500_000);
+  });
+
+  it('КВС А-330, 60 ч / 60 ночь: ночь сверх 50 ч × 0,5 (п. 2.12) → 52 080 000', () => {
+    const p = pilot({ positionId: 'captain', aircraft: A330, nightHours: 60 });
+    const a = amounts(p);
+    expect(a['Гарантированный налёт']).toBe(20_475_000);
+    expect(a['Гарантированное ночное время']).toBe(10_237_500);
+    expect(a['Ночное время сверх 50 ч']).toBe(2_047_500);
+    expect(a['Сверх гарантии']).toBe(19_320_000);
+    expect(run(p).total).toBe(52_080_000);
+  });
+
+  it('свыше 94,5 ч: ×2,0 к коэф. 2-2 заменяет оплату сверх гарантии (по умолчанию)', () => {
+    const p = pilot({ positionId: 'captain', hours: 100, nightHours: 0 });
+    const a = amounts(p);
+    expect(a['Сверх гарантии']).toBeCloseTo(S * 1.72 * 44.5, 4);
+    expect(a['Свыше 94,5 ч']).toBeCloseTo(S * 2 * 1.72 * 5.5, 4);
+  });
+
+  it('свыше 94,5 ч: режим «доплата поверх»', () => {
+    const p = pilot({ positionId: 'captain', hours: 100, nightHours: 0 });
+    const a = amounts(p, { ...DEFAULT_SETTINGS, over94Mode: 'additive' });
+    expect(a['Сверх гарантии']).toBeCloseTo(S * 1.72 * 50, 4);
+    expect(a['Свыше 94,5 ч (доплата)']).toBeCloseTo(S * 2 * 1.72 * 5.5, 4);
+  });
+
+  it('ровно 94,5 ч — без доплаты п. 2.14', () => {
+    const r = run(pilot({ positionId: 'captain', hours: 94.5, nightHours: 0 }));
+    expect(r.periods[0].lines.some((l) => l.ref === 'п. 2.14')).toBe(false);
+  });
+
+  it('праздничные часы — ×1 по коэф. 2-1; ночь в праздник не идёт в ночные', () => {
+    const p = pilot({ positionId: 'captain', hours: 70, nightHours: 60, holidayHours: 10, nightHolidayHours: 5 });
+    const a = amounts(p);
+    expect(a['Праздничный налёт (доплата)']).toBe(S * 0.37 * 10);
+    // ночь без праздничной: 55 ч → сверх гарантии 5 ч
+    expect(a['Ночное время сверх 50 ч']).toBe(S * 0.37 * 0.5 * 5);
+  });
+
+  it('гарантия и гарантированная ночь пропорциональны отработанному времени', () => {
+    const a = amounts(pilot({ positionId: 'captain', worked: 11, hours: 30, nightHours: 0 }));
+    expect(a['Гарантированный налёт']).toBe(S * 0.37 * 25);
+    expect(a['Гарантированное ночное время']).toBe(S * 0.37 * 0.5 * 25);
+    expect(a['Сверх гарантии']).toBe(S * 1.72 * 5);
+  });
+
+  it('статусы: до допуска (ставка ×0,5), ввод в строй (оклад и ставка ×0,5), переподготовка (оклад ×0,2)', () => {
+    const base = { positionId: 'captain', nightHours: 0, salary: 10_000_000 };
+    const before = run(pilot({ ...base, statusId: 'before' }));
+    expect(before.piece).toBe((S / 2) * 0.37 * 50 + (S / 2) * 0.37 * 0.5 * 50 + (S / 2) * 1.72 * 10);
+    expect(before.time).toBe(10_000_000);
+    expect(run(pilot({ ...base, statusId: 'intro' })).time).toBe(5_000_000);
+    const retr = run(pilot({ ...base, statusId: 'retraining' }));
+    expect(retr.time).toBe(2_000_000);
+    expect(retr.piece).toBe(S * 0.37 * 50 + S * 0.37 * 0.5 * 50 + S * 1.72 * 10);
+  });
+
+  it('налёт 0 ч — гарантия не выплачивается (п. 2.9), оклад платится', () => {
+    const r = run(pilot({ hours: 0, nightHours: 0, salary: 8_000_000 }));
+    expect(r.piece).toBe(0);
+    expect(r.total).toBe(8_000_000);
+  });
+
+  it('прочерк в табл. 2-1 — ошибка', () => {
+    expect(run(pilot({ aircraft: A330 })).errors.length).toBe(1);
+    expect(run(pilot({ positionId: 'pilot-examiner', aircraft: B757 })).errors.length).toBe(1);
+  });
+
+  it('доступные типы ВС фильтруются по прочеркам', () => {
+    const av = (id: string) => availableAircraft(reg, findPosition(reg, 'pilot', id));
+    expect(av('pilot-examiner')).toEqual([A320, B767]);
+    expect(av('pilot-instructor')).toEqual([A320, B767, SPECIAL]);
+    expect(av('captain')).toEqual([A320, A330, B757, B767]);
+    expect(av('technical-pilot')).toEqual([A320, B767]);
+  });
+
   it('предупреждение МРОТ до допуска', () => {
-    const r = run(cabin({ statusId: 'before', hours: 5, nightHours: 0 }));
-    expect(r.total).toBe(550_000);
+    const r = run(pilot({ positionId: 'first-officer', statusId: 'before', worked: 1, hours: 1, nightHours: 0 }));
+    expect(r.total).toBeGreaterThan(0);
     expect(r.warnings.some((w) => w.includes('МРОТ'))).toBe(true);
+  });
+});
+
+describe('Пилоты: технические, методисты, инспекторы, CRM — гарантия 20 ч (п. 2.9)', () => {
+  it('оплачивается гарантия при любом фактическом налёте → S × 3,40 × 20', () => {
+    const r = run(pilot({ positionId: 'technical-pilot', hours: 5, nightHours: 0 }));
+    expect(r.errors).toEqual([]);
+    expect(r.piece).toBe(S * 3.4 * 20);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('гарантия пропорциональна отработанному времени, сверх гарантии не оплачивается', () => {
+    expect(run(pilot({ positionId: 'pilot-inspector', worked: 11, hours: 40, nightHours: 0 })).piece).toBe(S * 3.4 * 10);
+  });
+
+  it('налёт 0 ч — 0', () => {
+    expect(run(pilot({ positionId: 'pilot-crm', hours: 0, nightHours: 0 })).piece).toBe(0);
   });
 });
 
@@ -211,7 +214,7 @@ describe('Валидации', () => {
     expect(run(pilot({ worked: 23 })).errors.length).toBe(1);
   });
 
-  it('перевод в течение месяца (п. 2.15): сумма двух расчётов', () => {
+  it('перевод в течение месяца (п. 2.17): сумма двух расчётов', () => {
     const r = calculateMonth(reg, DEFAULT_SETTINGS, {
       norm: 22,
       periods: [
@@ -220,9 +223,10 @@ describe('Валидации', () => {
       ],
     });
     expect(r.errors).toEqual([]);
-    const fo = 1_050_000 * 0.14 * 25 + 1_050_000 * 1.02 * 5;
-    const cpt = 1_050_000 * 0.37 * 25 + 1_050_000 * 1.68 * 5;
+    const fo = S * 0.15 * 25 + S * 0.15 * 0.5 * 25 + S * 1.03 * 5;
+    const cpt = S * 0.37 * 25 + S * 0.37 * 0.5 * 25 + S * 1.72 * 5;
     expect(r.total).toBe(Math.round(fo + cpt));
+    expect(r.total).toBe(34_912_500);
   });
 
   it('итог — до тийинов, как в расчётном листке', () => {
@@ -301,13 +305,13 @@ describe('Сверка с реальным расчётным листком (а
 });
 
 describe('Dead Head и прочие начисления', () => {
-  it('пилот: Dead Head по коэф. табл. 2-1 × 50 %', () => {
-    const a = amounts(pilot({ deadheadHours: 4 }));
-    expect(a['п. 2.13']).toBeCloseTo(1_050_000 * 0.81 * 4 * 0.5, 4);
+  it('пилот: Dead Head по коэф. табл. 2-2 × 50 % (п. 2.15)', () => {
+    const r = run(pilot({ positionId: 'captain', deadheadHours: 4 }));
+    expect(r.periods[0].lines.find((l) => l.ref === 'п. 2.15')!.amount).toBeCloseTo(S * 1.72 * 4 * 0.5, 4);
   });
-  it('норматив: Dead Head справочно', () => {
+  it('технический пилот: Dead Head справочно (в табл. 2-2 прочерк)', () => {
     const r = run(pilot({ positionId: 'pilot-inspector', hours: 25, nightHours: 0, deadheadHours: 4 }));
-    expect(r.periods[0].lines.find((l) => l.ref === 'п. 2.13')!.amount).toBe(0);
+    expect(r.periods[0].lines.find((l) => l.ref === 'п. 2.15')!.amount).toBe(0);
   });
   it('отрицательная надбавка — ошибка', () => {
     const r = calculateMonth(reg, DEFAULT_SETTINGS, {

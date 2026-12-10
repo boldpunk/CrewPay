@@ -152,6 +152,7 @@ export function calculatePeriod(
   if (r.errors.length || !status) return r;
 
   const Kc = status.factor;
+  const Ks = status.salaryFactor ?? status.factor;
   const P = p.worked / norm;
   const Pstr = `${num(p.worked)}/${num(norm)}`;
   const S = p.rate * Kc;
@@ -176,36 +177,48 @@ export function calculatePeriod(
         `Налёт ${h(H)} ч больше ${reg.cabin.includedInSalary.hours} ч: оплата сверх этого не определена — уточните в экономическом отделе.`,
       );
   } else if (H === 0) {
-    r.notes.push('Налёт 0 ч — сдельная часть не начисляется (п. 4.2).');
+    r.notes.push('Налёт 0 ч — гарантированный налёт выплачивается только при фактическом налёте за месяц (п. 2.9).');
   } else if (position.kind === 'guaranteed') {
     const g = position.guaranteed!;
     const k1 = g.k1[ac]!;
     const k5 = g.k5[ac];
     const T = c.pilotThresholdHours;
-    const Gadj = clean(g.guaranteedHours * P);
-    const GadjStr = P === 1 ? num(g.guaranteedHours) : `${num(g.guaranteedHours)} × ${Pstr}`;
+    const G = g.guaranteedHoursAc?.[ac] ?? g.guaranteedHours;
+    const Gadj = clean(G * P);
+    const GadjStr = P === 1 ? num(G) : `${num(G)} × ${Pstr}`;
+    const GN = c.guaranteedNightHours;
+    const GNadj = clean(GN * P);
+    const GNstr = P === 1 ? num(GN) : `${num(GN)} × ${Pstr}`;
 
     add({
       title: 'Гарантированный налёт',
-      ref: 'п. 2.6',
+      ref: 'п. 2.8, 2.9',
       formula: `${Sstr} × ${coef(k1)} × ${GadjStr}${P === 1 ? '' : ` (${h(Gadj)} ч)`}`,
       amount: S * k1 * Gadj,
       part: 'piece',
     });
-    if (H < Gadj) r.notes.push(`Налёт ${h(H)} ч меньше гарантии ${h(Gadj)} ч — гарантия оплачивается полностью (п. 2.6).`);
+    if (H < Gadj) r.notes.push(`Налёт ${h(H)} ч меньше гарантии ${h(Gadj)} ч — гарантия оплачивается полностью (п. 2.9).`);
+    // Гарантированное ночное время (50 ч) оплачивается всем членам экипажа независимо от фактической ночи.
+    add({
+      title: 'Гарантированное ночное время',
+      ref: 'п. 2.8.1, 2.9',
+      formula: `${Sstr} × ${coef(k1)} × ${num(c.nightMultiplier)} × ${GNstr}${P === 1 ? '' : ` (${h(GNadj)} ч)`}`,
+      amount: S * k1 * c.nightMultiplier * GNadj,
+      part: 'piece',
+    });
 
     const overHours = clean(pos((settings.over94Mode === 'replace' ? Math.min(H, T) : H) - Gadj));
     const aboveT = clean(pos(H - T));
     if (k5 === null) {
       if (overHours > 0 || aboveT > 0)
         r.warnings.push(
-          `Для «${g.label}» на ${reg.aircraft[ac]} в табл. 2-5 прочерк: ${h(clean(pos(H - Gadj)))} ч сверх гарантии не оплачены. Уточните в экономическом отделе.`,
+          `Для «${g.label}» (${reg.aircraft[ac]}) в табл. 2-2 прочерк: ${h(clean(pos(H - Gadj)))} ч сверх гарантии не оплачены. Уточните в экономическом отделе.`,
         );
     } else {
       if (overHours > 0)
         add({
           title: 'Сверх гарантии',
-          ref: 'п. 2.8',
+          ref: 'п. 2.10',
           formula: `${Sstr} × ${coef(k5)} × ${h(overHours)}`,
           amount: S * k5 * overHours,
           part: 'piece',
@@ -213,48 +226,48 @@ export function calculatePeriod(
       if (aboveT > 0)
         add({
           title: `Свыше ${num(T)} ч${settings.over94Mode === 'additive' ? ' (доплата)' : ''}`,
-          ref: 'п. 2.12',
+          ref: 'п. 2.14',
           formula: `${Sstr} × ${num(c.pilotThresholdMultiplier, 1)} × ${coef(k5)} × ${h(aboveT)}`,
           amount: S * c.pilotThresholdMultiplier * k5 * aboveT,
           part: 'piece',
         });
     }
-    if (Nn > 0)
+    const nightOver = clean(pos(Nn - GNadj));
+    if (nightOver > 0)
       add({
-        title: 'Ночной налёт',
-        ref: 'п. 2.10',
-        formula: `${Sstr} × ${coef(k1)} × ${num(c.nightMultiplier)} × ${h(Nn)}`,
-        amount: S * k1 * c.nightMultiplier * Nn,
+        title: `Ночное время сверх ${h(GNadj)} ч`,
+        ref: 'п. 2.12',
+        formula: `${Sstr} × ${coef(k1)} × ${num(c.nightMultiplier)} × ${h(nightOver)}`,
+        amount: S * k1 * c.nightMultiplier * nightOver,
         part: 'piece',
       });
     if (F > 0)
       add({
         title: 'Праздничный налёт (доплата)',
-        ref: 'п. 2.11',
+        ref: 'п. 2.13',
         formula: `${Sstr} × ${coef(k1)} × ${h(F)} × ${num(c.holidayExtraMultiplier)}`,
         amount: S * k1 * F * c.holidayExtraMultiplier,
         part: 'piece',
       });
 
     r.hints.push({ label: 'До гарантии', hours: clean(pos(Gadj - H)) });
+    r.hints.push({ label: 'Ночь до сверхгарантии', hours: clean(pos(GNadj - Nn)) });
     r.hints.push({ label: `До ${num(T)} ч`, hours: clean(pos(T - H)) });
   } else if (position.kind === 'normative') {
     const k = reg.pilot.normative.k[ac]!;
     const normH = reg.pilot.normative.normHours;
     const Nadj = clean(normH * P);
-    if (H >= Nadj) {
-      add({
-        title: 'Нормативный налёт',
-        ref: 'п. 2.7',
-        formula: `${Sstr} × ${coef(k)} × ${P === 1 ? num(normH) : `${num(normH)} × ${Pstr} (${h(Nadj)} ч)`}`,
-        amount: S * k * Nadj,
-        part: 'piece',
-      });
-    } else {
-      r.warnings.push(`Норматив ${h(Nadj)} ч не выполнен (налёт ${h(H)} ч) — сдельная часть не начисляется (п. 2.7).`);
-    }
-    r.notes.push('Ночные часы входят в норматив; сверх нормы, свыше 94,5 ч и праздничные доплаты не начисляются (п. 2.7).');
-    r.hints.push({ label: 'До норматива', hours: clean(pos(Nadj - H)) });
+    // П. 2.9: оплачиваемые часы равны гарантии с учётом отработанного времени — не меньше и не больше.
+    add({
+      title: 'Гарантированный налёт',
+      ref: 'п. 2.8, 2.9',
+      formula: `${Sstr} × ${coef(k)} × ${P === 1 ? num(normH) : `${num(normH)} × ${Pstr} (${h(Nadj)} ч)`}`,
+      amount: S * k * Nadj,
+      part: 'piece',
+    });
+    r.notes.push(
+      'Технические пилоты, методисты, инспекторы и инструкторы CRM: оплачивается гарантия; сверх гарантии не оплачивается (п. 2.10, табл. 2-2 — прочерк).',
+    );
   } else {
     // ЧКЭ
     const cp = position.cabin!;
@@ -265,7 +278,7 @@ export function calculatePeriod(
     const h3 = clean(pos(H - t2));
     add({
       title: `Налёт до ${num(t1)} ч`,
-      ref: 'п. 3.7',
+      ref: 'п. 3.8',
       formula: `${Sstr} × ${coef(cp.k3)} × ${h(h1)}`,
       amount: S * cp.k3 * h1,
       part: 'piece',
@@ -273,7 +286,7 @@ export function calculatePeriod(
     if (h2 > 0)
       add({
         title: `Налёт ${num(t1)}–${num(t2)} ч`,
-        ref: 'п. 3.7.1',
+        ref: 'п. 3.8.1',
         formula: `${Sstr} × ${coef(cp.k3over)} × ${h(h2)}`,
         amount: S * cp.k3over * h2,
         part: 'piece',
@@ -281,7 +294,7 @@ export function calculatePeriod(
     if (h3 > 0)
       add({
         title: `Свыше ${num(t2)} ч (санитарная норма)`,
-        ref: 'п. 3.10',
+        ref: 'п. 3.11',
         formula: `${Sstr} × ${num(c.cabinSanitaryMultiplier, 1)} × ${coef(cp.k3)} × ${h(h3)}`,
         amount: S * c.cabinSanitaryMultiplier * cp.k3 * h3,
         part: 'piece',
@@ -289,7 +302,7 @@ export function calculatePeriod(
     if (Nn > 0)
       add({
         title: 'Ночной налёт',
-        ref: 'п. 3.8',
+        ref: 'п. 3.9',
         formula: `${Sstr} × ${coef(cp.k3)} × ${num(c.nightMultiplier)} × ${h(Nn)}`,
         amount: S * cp.k3 * c.nightMultiplier * Nn,
         part: 'piece',
@@ -297,7 +310,7 @@ export function calculatePeriod(
     if (F > 0)
       add({
         title: 'Праздничный налёт (доплата)',
-        ref: 'п. 3.9',
+        ref: 'п. 3.10',
         formula: `${Sstr} × ${coef(cp.k3)} × ${h(F)} × ${num(c.holidayExtraMultiplier)}`,
         amount: S * cp.k3 * F * c.holidayExtraMultiplier,
         part: 'piece',
@@ -312,10 +325,10 @@ export function calculatePeriod(
     );
 
   if (p.deadheadHours > 0) {
-    const dhRef = p.category === 'pilot' ? 'п. 2.13' : 'п. 3.11';
+    const dhRef = p.category === 'pilot' ? 'п. 2.15' : 'п. 3.12';
     const dhCoef =
       position.kind === 'guaranteed'
-        ? position.guaranteed!.k1[ac]
+        ? position.guaranteed!.k5[ac]
         : position.kind === 'cabin'
           ? position.cabin!.k3
           : null;
@@ -341,13 +354,13 @@ export function calculatePeriod(
   // --- Повременная часть ---
   if (p.salary > 0) {
     const parts = [money(p.salary)];
-    if (Kc !== 1) parts.push(num(Kc));
+    if (Ks !== 1) parts.push(num(Ks));
     if (P !== 1) parts.push(`${Pstr} ${unit}`);
     add({
       title: 'Должностной оклад',
       ref: 'Штатное расписание',
       formula: parts.join(' × '),
-      amount: p.salary * Kc * P,
+      amount: p.salary * Ks * P,
       part: 'time',
     });
   } else if (position.kind === 'fixed' || position.kind === 'cabinIncluded') {
@@ -387,7 +400,7 @@ export function calculateMonth(reg: Regulation, settings: Settings, input: Month
   const net = round2(total - tax);
 
   if (!errors.length) {
-    const beforeAdmission = input.periods.some((p) => p.statusId === 'before');
+    const beforeAdmission = input.periods.some((p) => p.statusId === 'before' || p.statusId === 'intro' || p.statusId === 'retraining');
     if (beforeAdmission && total > 0 && total < reg.constants.minimumWage)
       warnings.push(
         `Начислено ${money(total)} сум — меньше МРОТ (${money(reg.constants.minimumWage)} сум). До допуска зарплата не может быть ниже МРОТ.`,

@@ -1,17 +1,17 @@
 {
   "regulation": {
-    "code": "MF.FD3-01",
-    "edition": 2,
-    "revision": 0,
-    "effectiveFrom": "2026-09-01",
-    "title": "Положение об оплате труда членов экипажей"
+    "code": "MF.QMS3-10.FD",
+    "edition": 1,
+    "revision": 10,
+    "effectiveFrom": "2026-03-01",
+    "title": "Положение об оплате труда лётных и кабинных экипажей"
   },
   "aircraft": [
-    "A-319",
-    "A-320/321",
+    "A-319/320/321",
     "A-330",
     "B-757",
-    "B-767"
+    "B-767",
+    "Спецрейсы"
   ],
   "constants": {
     "nightMultiplier": 0.5,
@@ -24,7 +24,8 @@
     "minimumWage": 1271000,
     "deadheadMultiplier": 0.5,
     "incomeTaxRate": 0.12,
-    "inpsRate": 0.001
+    "inpsRate": 0.001,
+    "guaranteedNightHours": 50
   },
   "pilot": {
     "defaultRate": 1050000,
@@ -36,76 +37,72 @@
         "ref": ""
       },
       {
-        "id": "before",
-        "label": "До допуска (×0,5)",
+        "id": "intro",
+        "label": "Ввод в строй (оклад и ставка ×0,5)",
         "factor": 0.5,
-        "ref": "п. 2.17.2"
+        "salaryFactor": 0.5,
+        "ref": "п. 2.19.2"
       },
       {
-        "id": "under1000",
-        "label": "Налёт до 1000 ч (×0,75)",
-        "factor": 0.75,
-        "ref": "п. 2.17.4"
+        "id": "before",
+        "label": "Новый специалист до допуска (ставка ×0,5)",
+        "factor": 0.5,
+        "salaryFactor": 1,
+        "ref": "п. 2.20"
+      },
+      {
+        "id": "retraining",
+        "label": "Переподготовка в УТЦ (оклад ×0,2)",
+        "factor": 1,
+        "salaryFactor": 0.2,
+        "ref": "п. 2.19.1"
       }
     ],
     "guaranteed": [
       {
         "id": "pilot-examiner",
-        "label": "Пилот-инструктор с допуском экзаменатор",
+        "label": "Пилот-инструктор экзаменатор (TRE)",
         "guaranteedHours": 75,
         "k1": [
+          0.97,
           null,
           null,
-          0.95,
-          null,
-          0.95
+          0.97,
+          null
         ],
         "k5": [
-          null,
-          2.16,
           2.16,
           null,
-          2.16
+          null,
+          2.16,
+          null
         ],
         "salary": null
       },
       {
         "id": "pilot-instructor",
-        "label": "Пилот-инструктор по типу ВС",
-        "guaranteedHours": 65,
+        "label": "Пилот-инструктор (TRI)",
+        "guaranteedHours": 60,
+        "guaranteedHoursAc": [
+          null,
+          null,
+          null,
+          null,
+          75
+        ],
         "k1": [
-          0.88,
-          0.81,
-          0.81,
-          0.81,
-          0.81
+          0.84,
+          null,
+          null,
+          0.84,
+          0.9
         ],
         "k5": [
-          2.06,
-          1.51,
-          1.51,
+          1.65,
           null,
-          1.51
-        ],
-        "salary": null
-      },
-      {
-        "id": "captain-training",
-        "label": "КВС с допуском тренировок",
-        "guaranteedHours": 50,
-        "k1": [
           null,
-          0.4,
-          0.42,
-          null,
-          0.42
-        ],
-        "k5": [
-          null,
-          1.78,
-          1.94,
-          null,
-          1.94
+          1.65,
+          2.06
         ],
         "salary": null
       },
@@ -114,18 +111,18 @@
         "label": "Командир ВС",
         "guaranteedHours": 50,
         "k1": [
-          null,
           0.37,
-          0.4,
+          0.39,
           0.37,
-          0.4
+          0.39,
+          null
         ],
         "k5": [
-          null,
-          1.68,
-          1.78,
-          1.68,
-          1.78
+          1.72,
+          1.84,
+          1.72,
+          1.84,
+          null
         ],
         "salary": null
       },
@@ -134,18 +131,18 @@
         "label": "Второй пилот",
         "guaranteedHours": 50,
         "k1": [
-          null,
-          0.14,
+          0.15,
           0.19,
-          0.14,
-          0.19
+          0.15,
+          0.19,
+          null
         ],
         "k5": [
-          null,
-          1.02,
-          1.06,
-          1.02,
-          1.06
+          1.03,
+          1.08,
+          1.03,
+          1.08,
+          null
         ],
         "salary": null
       }
@@ -153,11 +150,11 @@
     "normative": {
       "normHours": 20,
       "k": [
+        3.4,
         null,
-        3.34,
-        3.34,
         null,
-        3.34
+        3.4,
+        null
       ],
       "positions": [
         {
@@ -182,7 +179,7 @@
         },
         {
           "id": "pilot-crm",
-          "label": "Пилот CRM-инструктор",
+          "label": "Пилот-инструктор CRM",
           "salary": null
         }
       ]
@@ -190,14 +187,8 @@
     "fixedSalary": [
       {
         "id": "pilot-command",
-        "label": "Командно-лётный состав",
-        "ref": "п. 1.1.1",
-        "salary": null
-      },
-      {
-        "id": "business-aviation",
-        "label": "Деловая авиация",
-        "ref": "п. 1.1.9",
+        "label": "Командно-лётный состав (ЗГД по ОЛР, шеф-пилот, начальник УОБП, руководитель ЛМГ)",
+        "ref": "п. 2.3–2.5",
         "salary": null
       }
     ]
@@ -210,12 +201,6 @@
         "label": "Полный допуск",
         "factor": 1,
         "ref": ""
-      },
-      {
-        "id": "before",
-        "label": "До допуска (×0,5)",
-        "factor": 0.5,
-        "ref": "п. 3.14"
       }
     ],
     "positions": [
@@ -242,22 +227,17 @@
       }
     ],
     "includedInSalary": {
-      "ref": "п. 3.2",
+      "ref": "п. 3.5",
       "hours": 30,
       "positions": [
         {
-          "id": "fa-quality-inspector",
-          "label": "Бортпроводник-инспектор по качеству",
-          "salary": null
-        },
-        {
           "id": "fa-methodist",
-          "label": "Бортпроводник-методист",
+          "label": "Бортпроводник-инструктор-методист",
           "salary": null
         },
         {
-          "id": "fa-crm",
-          "label": "Бортпроводник CRM-инструктор",
+          "id": "fa-standards",
+          "label": "Бортпроводник-инструктор по стандартам",
           "salary": null
         }
       ]
@@ -265,8 +245,26 @@
     "fixedSalary": [
       {
         "id": "cabin-management",
-        "label": "Руководство службы бортпроводников",
-        "ref": "п. 1.1.5",
+        "label": "Руководство СБП и группа спецполётов",
+        "ref": "п. 3.3–3.4",
+        "salary": null
+      },
+      {
+        "id": "fa-senior-instructor",
+        "label": "Старший бортпроводник-инструктор",
+        "ref": "п. 3.5",
+        "salary": null
+      },
+      {
+        "id": "fa-quality-inspector",
+        "label": "Бортпроводник-инспектор (в т. ч. по качеству)",
+        "ref": "п. 2.3, 2.5",
+        "salary": null
+      },
+      {
+        "id": "fa-crm",
+        "label": "Бортпроводник-инструктор CRM",
+        "ref": "п. 2.3, 2.5",
         "salary": null
       }
     ]

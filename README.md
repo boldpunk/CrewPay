@@ -1,6 +1,6 @@
 # CrewPay — калькулятор месячного налёта
 
-Считает сдельную часть зарплаты члена экипажа за месяц.
+Считает сдельную часть зарплаты члена экипажа за месяц. Ставки и правила — по действующей редакции (изд. 1, рев. 10, с 01.03.2026).
 Пилоты (ЧЛЭ) и бортпроводники (ЧКЭ) вводят налёт, ночные и праздничные часы, должность и тип ВС — и получают разбивку начислений в сумах с формулой для каждой строки.
 
 Результат — начисления **брутто**, до налогов и удержаний.
@@ -130,6 +130,18 @@ pdfkit со шрифтами Onest / Unbounded / JetBrains Mono (отчёты). 
 | `PAYME_MERCHANT_ID`, `PAYME_KEY` | для Payme | ID кассы (переменная) и ключ (секрет) |
 | `PAYME_TEST` | нет | `1` — тестовая касса checkout.test.paycom.uz |
 | `CLICK_SERVICE_ID`, `CLICK_MERCHANT_ID`, `CLICK_SECRET_KEY` | для Click | Данные сервиса Click (ключ — секрет) |
+
+## Хостинг: Hetzner или Railway
+
+**Hetzner (рекомендуется):** VPS CX22, Ubuntu 24.04, публичный ключ деплоя при создании. Затем секреты
+`SSH_HOST` (IP сервера) и `SSH_USER=root`, A-записи `crewpay.uz` и `www` → IP, Actions → **Server** → `setup`
+(ставит Docker, nginx, HTTPS) и Actions → **CI & Deploy**. База — своя Postgres в Docker с ночными копиями.
+
+**Railway:** New Project → Deploy from GitHub repo (сборка по `Dockerfile`, проверка `/api/health` — `railway.json`)
+→ + New → Database → PostgreSQL. Переменные сервиса: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `SITE_URL`,
+`ADMIN_EMAIL`, `CAPTCHA_SECRET` (любая длинная случайная строка). Внутренний адрес базы (`*.railway.internal`)
+подключается без TLS. Свой домен: Settings → Networking → Custom Domain; для корневого `crewpay.uz` DNS-провайдер
+должен поддерживать CNAME flattening/ALIAS (например, Cloudflare).
 
 ## Деплой на crewpay.uz (как molly.uz)
 

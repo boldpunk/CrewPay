@@ -276,8 +276,7 @@ function salaryFor(pos: ResolvedPosition | undefined): { value: string; source: 
 const ALIASES: Record<string, string[]> = {
   captain: ['квс', 'командир', 'cpt', 'captain'],
   'first-officer': ['2п', 'второй', 'fo', 'first officer', 'копилот'],
-  'captain-training': ['квс инструктор', 'тренировки', 'tri'],
-  'pilot-instructor': ['пи', 'инструктор', 'tri', 'tre'],
+  'pilot-instructor': ['пи', 'инструктор', 'tri', 'спецрейсы'],
   'pilot-examiner': ['экзаменатор', 'tre', 'examiner'],
   fa: ['бп', 'стюард', 'стюардесса', 'flight attendant', 'cabin crew'],
   'fa-purser': ['бригадир', 'старший', 'сбп', 'purser', 'senior'],
@@ -299,7 +298,7 @@ function groupTitle(pos: ResolvedPosition): string {
     case 'guaranteed':
       return 'Пилоты · гарантированный налёт';
     case 'normative':
-      return 'Пилоты · норматив 20 ч';
+      return 'Пилоты · гарантия 20 ч (технические, методисты, инспекторы, CRM)';
     case 'cabin':
       return 'Бортпроводники';
     case 'cabinIncluded':
@@ -559,7 +558,7 @@ function renderCalc(root: HTMLElement) {
                 </div>`
               : ''
           }
-          <p class="field-hint">Отпуск и больничный уменьшают оклад, гарантию и норматив. Медосмотр — в «Прочих начислениях».</p>
+          <p class="field-hint">Отпуск и больничный уменьшают оклад, гарантию и гарантированную ночь. Медосмотр — в «Прочих начислениях».</p>
         </div>
 
         <div class="periods" role="tablist" aria-label="Периоды">
@@ -1212,10 +1211,11 @@ function gauge(): string {
   const H = input.hours;
   const marks: { at: number; label: string }[] = [];
   if (pos.kind === 'guaranteed') {
-    marks.push({ at: pos.guaranteed!.guaranteedHours * P, label: 'гарантия' });
+    const ac = state.periods[state.active].aircraft;
+    marks.push({ at: (pos.guaranteed!.guaranteedHoursAc?.[ac] ?? pos.guaranteed!.guaranteedHours) * P, label: 'гарантия' });
     marks.push({ at: reg.constants.pilotThresholdHours, label: '×2' });
   } else if (pos.kind === 'normative') {
-    marks.push({ at: reg.pilot.normative.normHours * P, label: 'норматив' });
+    marks.push({ at: reg.pilot.normative.normHours * P, label: 'гарантия' });
   } else if (pos.kind === 'cabin') {
     marks.push({ at: reg.constants.cabinTier1Hours, label: 'ступень' });
     marks.push({ at: reg.constants.cabinSanitaryHours, label: '×2' });
@@ -3436,20 +3436,24 @@ function renderReference(root: HTMLElement) {
         <div class="table-scroll">
           <table class="ref-table">
             <thead>
-              <tr><th rowspan="2">Должность</th><th rowspan="2">Часы <span class="ref">2-2</span></th><th colspan="${reg.aircraft.length}">Коэф. гарантии <span class="ref">2-1</span></th></tr>
+              <tr><th rowspan="2">Должность</th><th rowspan="2">Часы <span class="ref">2.9</span></th><th colspan="${reg.aircraft.length}">Коэф. гарантии <span class="ref">2-1</span></th></tr>
               <tr>${acHead}</tr>
             </thead>
             <tbody>
               ${reg.pilot.guaranteed
-                .map((g) => `<tr><td>${esc(g.label)}</td><td>${num(g.guaranteedHours)}</td>${g.k1.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr>`)
+                .map((g) => {
+                  const special = (g.guaranteedHoursAc ?? []).map((x, i) => (x != null ? `${num(x)} (${esc(reg.aircraft[i])})` : '')).filter(Boolean);
+                  return `<tr><td>${esc(g.label)}</td><td>${num(g.guaranteedHours)}${special.length ? `<br /><span class="muted small">${special.join(', ')}</span>` : ''}</td>${g.k1.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr>`;
+                })
                 .join('')}
             </tbody>
           </table>
         </div>
+        <p class="muted small">Гарантированное ночное время — ${num(c.guaranteedNightHours)} ч для всех (× ${num(c.nightMultiplier)} к коэф. 2-1), сверх него — по фактическим ночным часам (п. 2.8.1, 2.12).</p>
         <div class="table-scroll">
           <table class="ref-table">
             <thead>
-              <tr><th rowspan="2">Должность</th><th colspan="${reg.aircraft.length}">Сверх гарантии <span class="ref">2-5</span></th></tr>
+              <tr><th rowspan="2">Должность</th><th colspan="${reg.aircraft.length}">Сверх гарантии <span class="ref">2-2</span></th></tr>
               <tr>${acHead}</tr>
             </thead>
             <tbody>
@@ -3462,11 +3466,11 @@ function renderReference(root: HTMLElement) {
       </div>
 
       <div class="card">
-        <div class="card-head">${icon('clock')}<h2>Пилоты · норматив ${num(reg.pilot.normative.normHours)} ч</h2></div>
+        <div class="card-head">${icon('clock')}<h2>Пилоты · гарантия ${num(reg.pilot.normative.normHours)} ч</h2></div>
         <p class="muted small">${reg.pilot.normative.positions.map((p) => esc(p.label)).join(', ')}.</p>
         <div class="table-scroll">
           <table class="ref-table">
-            <thead><tr><th>Коэффициент <span class="ref">2-3</span></th>${acHead}</tr></thead>
+            <thead><tr><th>Коэффициент <span class="ref">2-1</span></th>${acHead}</tr></thead>
             <tbody><tr><td>за ${num(reg.pilot.normative.normHours)} ч</td>${reg.pilot.normative.k.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr></tbody>
           </table>
         </div>
@@ -3524,9 +3528,9 @@ function renderSettings(root: HTMLElement) {
       </div>
 
       <div class="card">
-        <div class="card-head">${icon('plane')}<h2>Налёт свыше ${num(reg.constants.pilotThresholdHours)} ч · п. 2.12</h2></div>
-        ${radio('over94Mode', 'replace', s.over94Mode === 'replace', 'Заменяет оплату сверх гарантии', `Часы выше ${num(reg.constants.pilotThresholdHours)} — только по 2,0 × k5 (как в ТЗ)`)}
-        ${radio('over94Mode', 'additive', s.over94Mode === 'additive', 'Доплата поверх', `Часы выше ${num(reg.constants.pilotThresholdHours)} — по k5 и ещё 2,0 × k5`)}
+        <div class="card-head">${icon('plane')}<h2>Налёт свыше ${num(reg.constants.pilotThresholdHours)} ч · п. 2.14</h2></div>
+        ${radio('over94Mode', 'replace', s.over94Mode === 'replace', 'Заменяет оплату сверх гарантии', `Часы выше ${num(reg.constants.pilotThresholdHours)} — только по 2,0 × коэф. 2-2`)}
+        ${radio('over94Mode', 'additive', s.over94Mode === 'additive', 'Доплата поверх', `Часы выше ${num(reg.constants.pilotThresholdHours)} — по коэф. 2-2 и ещё 2,0 × коэф. 2-2`)}
       </div>
 
       <div class="card">
@@ -3538,10 +3542,11 @@ function renderSettings(root: HTMLElement) {
       <div class="card callout">
         <div class="card-head">${icon('info')}<h2>Принято без переключателя</h2></div>
         <ul>
-          <li>Праздничная доплата — по коэффициенту табл. 2-1 (п. 2.11.1).</li>
-          <li>Пилот-инструктор на B-757: в табл. 2-5 прочерк — сверх гарантии не оплачивается.</li>
-          <li>Санитарная норма пилотов — 94,5 ч (п. 2.4 / 2.12).</li>
-          <li>Dead Head — ${num(reg.constants.deadheadMultiplier * 100)} % часа налёта, как в расчётном листке.</li>
+          <li>Праздничная доплата — по коэффициенту табл. 2-1 (п. 2.13.1).</li>
+          <li>Гарантированное ночное время ${num(reg.constants.guaranteedNightHours)} ч оплачивается пропорционально отработанному времени; ночь сверх него — по фактическим часам (п. 2.9, 2.12).</li>
+          <li>Технические пилоты, методисты, инспекторы и инструкторы CRM — только гарантия 20 ч, без гарантированной ночи (п. 2.9; для них ночь в Положении прямо не описана).</li>
+          <li>Санитарная норма пилотов — 94,5 ч (п. 2.14).</li>
+          <li>Dead Head пилотов — по коэффициенту табл. 2-2, бортпроводников — по табл. 3-1, ${num(reg.constants.deadheadMultiplier * 100)} % часа налёта.</li>
           <li>Перевод в течение месяца — периоды считаются отдельно и суммируются.</li>
         </ul>
       </div>

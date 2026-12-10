@@ -4,7 +4,10 @@ export type Coef = number | null;
 export interface Status {
   id: string;
   label: string;
+  /** Множитель часовой ставки. */
   factor: number;
+  /** Множитель оклада; по умолчанию равен factor. */
+  salaryFactor?: number;
   ref: string;
 }
 
@@ -13,9 +16,11 @@ export interface GuaranteedPosition {
   label: string;
   salary?: number | null;
   guaranteedHours: number;
-  /** Табл. 2-1, по индексу типа ВС; null — прочерк (сочетание недоступно). */
+  /** Гарантия по типу ВС, если отличается (спецрейсы — 75 ч); null — как guaranteedHours. */
+  guaranteedHoursAc?: (number | null)[];
+  /** Табл. 2-1 (гарантированный налёт), по индексу типа ВС; null — прочерк (сочетание недоступно). */
   k1: Coef[];
-  /** Табл. 2-5, по индексу типа ВС. */
+  /** Табл. 2-2 (сверх гарантированного налёта), по индексу типа ВС. */
   k5: Coef[];
 }
 
@@ -55,6 +60,8 @@ export interface Regulation {
     cabinSanitaryHours: number;
     cabinSanitaryMultiplier: number;
     minimumWage: number;
+    /** Гарантированное ночное время лётного экипажа, ч (п. 2.9). */
+    guaranteedNightHours: number;
     /** Доля оплаты перелёта Dead Head (0,5 — 50 %). 0 — не оплачивается. */
     deadheadMultiplier: number;
     /** НДФЛ, включая ИНПС. */

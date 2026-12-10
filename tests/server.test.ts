@@ -19,6 +19,7 @@ describe('Подключение к базе', () => {
     expect(needsTls('postgresql://postgres@127.0.0.1:5433/crewpay')).toBe(false);
     expect(needsTls('postgresql://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require')).toBe(true);
     expect(needsTls('postgresql://u:p@db.example.com/x?sslmode=disable')).toBe(false);
+    expect(needsTls('postgresql://postgres:p@postgres.railway.internal:5432/railway')).toBe(false);
   });
 });
 
