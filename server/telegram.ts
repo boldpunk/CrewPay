@@ -1,0 +1,434 @@
+// Telegram-бот CrewPay: тот же аккаунт, те же расчёты, что на сайте.
+// Работает через вебхук (POST /telegram/webhook) — несколько экземпляров и перезапуски не мешают друг другу.
+import { createHash, randomBytes } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { Bot, type BotConfig, type Context, InlineKeyboard, InputFile, Keyboard } from 'grammy';
+import { findPosition } from '../src/calc/engine';
+import { type FlightForm, formatDuration, parseDuration } from '../src/calc/flights';
+import { money } from '../src/calc/format';
+import { type Payslip, reconcile } from '../src/calc/payslip';
+import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
+import { type AppState, sanitize, toMonthInput } from '../src/state';
+import {
+  type BotUser,
+  addFlightsFromText,
+  botAccess,
+  currentMonth,
+  loadMonth,
+  monthName,
+  redeemLinkCode,
+  removeFlights,
+  shiftMonth,
+  unlinkTelegram,
+  userByTelegram,
+  viewMonth,
+} from './bot-service';
+import type { DB } from './db';
+import { PayslipError, storePayslip } from './payslips';
+import { renderReport } from './report';
+import { payslips, profiles, users } from './schema';
+import { setAccess } from './subscription';
+
+export interface TelegramOptions {
+  token: string;
+  db: DB;
+  regulation: () => Promise<Regulation>;
+  admins: Set<string>;
+  trialDays: number;
+  siteUrl: string;
+  /** Для тестов: свой адрес Bot API и готовые данные бота. */
+  botConfig?: BotConfig<Context>;
+}
+
+const BTN = {
+  month: '📊 Итог месяца',
+  flights: '✈️ Мои рейсы',
+  pdf: '📄 PDF-отчёт',
+  help: '❓ Помощь',
+} as const;
+
+const mainKeyboard = new Keyboard().text(BTN.month).text(BTN.flights).row().text(BTN.pdf).text(BTN.help).resized().persistent();
+
+const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+const hm = (h: string) => formatDuration(parseDuration(h));
+
+function flightLine(f: FlightForm): string {
+  const parts = [`${dm(f.date)} ${esc(f.route || '—')}`, hm(f.block)];
+  if (f.night && parseDuration(f.night) > 0) parts.push(`ночь ${hm(f.night)}`);
+  if (f.duty && parseDuration(f.duty) > 0) parts.push(`раб. ${hm(f.duty)}`);
+  return `${f.dh ? 'DH ' : ''}${parts.join(' · ')}`;
+}
+
+/** Секрет вебхука выводится из токена: Telegram присылает его в заголовке, чужие запросы отбрасываются. */
+export function webhookSecret(token: string): string {
+  return createHash('sha256').update(`crewpay-webhook:${token}`).digest('hex');
+}
+
+export function createTelegram(o: TelegramOptions) {
+  const bot = new Bot(o.token, o.botConfig);
+  const site = o.siteUrl.replace(/\/$/, '');
+  /** «Отменить» после добавления: короткий ключ → какие рейсы убрать (callback_data ограничена 64 байтами). */
+  const undo = new Map<string, { userId: string; month: string; ids: string[]; at: number }>();
+
+  const linkHint = () =>
+    new InlineKeyboard().url('Открыть CrewPay', `${site}/`);
+
+  bot.catch((err) => console.error('telegram:', err.error));
+
+  // Только личные чаты.
+  bot.use(async (ctx, next) => {
+    if (ctx.chat && ctx.chat.type !== 'private') return;
+    await next();
+  });
+
+  async function who(ctx: Context): Promise<BotUser | null> {
+    if (!ctx.from) return null;
+    const u = await userByTelegram(o.db, ctx.from.id);
+    if (!u) {
+      await ctx.reply(
+        'Telegram ещё не подключён к аккаунту CrewPay.\n\nНа сайте: <b>Профиль → Telegram-бот → Подключить</b>. Ссылка откроет этот чат и всё свяжет.',
+        { parse_mode: 'HTML', reply_markup: linkHint() },
+      );
+      return null;
+    }
+    const { access } = botAccess(o.admins, u);
+    if (access !== 'active') {
+      await ctx.reply(
+        access === 'blocked' ? 'Доступ к CrewPay закрыт администратором.' : 'Заявка ещё на рассмотрении — администратор откроет доступ, и бот заработает.',
+      );
+      return null;
+    }
+    return u;
+  }
+
+  async function requirePro(ctx: Context, u: BotUser, what: string): Promise<boolean> {
+    if (botAccess(o.admins, u).plan.pro) return true;
+    await ctx.reply(`${what} — в CrewPay Pro. Оформить можно на сайте: Профиль → Подписка.`, { reply_markup: linkHint() });
+    return false;
+  }
+
+  const help = () =>
+    [
+      '<b>Как добавить рейс</b> — просто напишите его:',
+      '<code>05.12 TAS-DXB 6:00 3:02 9:42</code>',
+      'дата, маршрут, полётное, ночные, рабочее. Можно без даты (будет сегодня) и сразу несколько строк.',
+      'Перелёт пассажиром: <code>DH DXB-TAS 4:10</code>',
+      '',
+      `${BTN.month} — сколько начислено и к выплате`,
+      `${BTN.flights} — журнал за месяц, удаление`,
+      `${BTN.pdf} — оформленный отчёт`,
+      'Пришлите PDF расчётного листка — бот его распознает и сверит.',
+      '',
+      'Всё сразу видно и на сайте — это один аккаунт.',
+    ].join('\n');
+
+  // ---------- старт и привязка ----------
+
+  bot.command('start', async (ctx) => {
+    const code = ctx.match?.trim();
+    if (code && ctx.from) {
+      const u = await redeemLinkCode(o.db, code, { id: ctx.from.id, username: ctx.from.username });
+      if (!u) return ctx.reply('Ссылка устарела или уже использована. Получите новую на сайте: Профиль → Telegram-бот.', { reply_markup: linkHint() });
+      const { access } = botAccess(o.admins, u);
+      await ctx.reply(`✅ Telegram подключён к <b>${esc(u.email)}</b>.`, { parse_mode: 'HTML', reply_markup: mainKeyboard });
+      if (access !== 'active') return ctx.reply('Доступ ещё не открыт администратором — бот заработает сразу после этого.');
+      return ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard });
+    }
+    const u = ctx.from ? await userByTelegram(o.db, ctx.from.id) : null;
+    if (!u)
+      return ctx.reply(
+        'Привет! Это бот <b>CrewPay</b> — налёт и оплата экипажа прямо в Telegram.\n\nЧтобы начать, подключите аккаунт: на сайте <b>Профиль → Telegram-бот → Подключить</b>.',
+        { parse_mode: 'HTML', reply_markup: linkHint() },
+      );
+    return ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard });
+  });
+
+  bot.command('help', (ctx) => ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard }));
+  bot.hears(BTN.help, (ctx) => ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard }));
+
+  bot.command('unlink', async (ctx) => {
+    const u = ctx.from ? await userByTelegram(o.db, ctx.from.id) : null;
+    if (!u) return ctx.reply('Этот Telegram не подключён.');
+    await unlinkTelegram(o.db, u.id);
+    return ctx.reply('Telegram отключён от аккаунта. Подключить снова можно на сайте.', { reply_markup: { remove_keyboard: true } });
+  });
+
+  // ---------- итог месяца ----------
+
+  async function monthText(u: BotUser, month: string): Promise<string> {
+    const reg = await o.regulation();
+    const m = await loadMonth(o.db, u.id, month);
+    if (!m) return `📊 <b>${monthName(month)}</b>\nРасчёта за этот месяц ещё нет. Добавьте рейс сообщением или заполните месяц на сайте.`;
+    const v = viewMonth(reg, month, m.state);
+    const pos = findPosition(reg, m.state.periods.at(-1)!.category, v.position)?.label ?? '';
+    const lines = [`📊 <b>${monthName(month)}</b>${pos ? ` · ${esc(pos)}` : ''}`];
+    if (v.totals.count)
+      lines.push(
+        `Рейсов ${v.totals.count} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}${
+          v.totals.deadheadMin ? ` · DH ${formatDuration(v.totals.deadheadMin)}` : ''
+        }`,
+      );
+    if (v.result.errors.length) {
+      lines.push('', `⚠️ ${esc(v.result.errors.slice(0, 3).join(' '))}`, 'Поправьте данные на сайте.');
+      return lines.join('\n');
+    }
+    lines.push('');
+    for (const p of v.result.periods)
+      for (const l of p.lines) if (l.part !== 'info' && l.amount) lines.push(`${esc(l.title)}: ${money(l.amount)}`);
+    if (v.result.extras) lines.push(`Прочие начисления: ${money(v.result.extras)}`);
+    lines.push('', `Начислено: <b>${money(v.result.total)}</b>`, `НДФЛ: −${money(v.result.tax)}`, `💰 К выплате: <b>${money(v.result.net)} сум</b>`);
+    lines.push('', '<i>Справочный расчёт — не официальный документ.</i>');
+    return lines.join('\n');
+  }
+
+  const monthNav = (month: string) =>
+    new InlineKeyboard()
+      .text(`◀ ${monthName(shiftMonth(month, -1)).split(' ')[0]}`, `m:${shiftMonth(month, -1)}`)
+      .text(`${monthName(shiftMonth(month, 1)).split(' ')[0]} ▶`, `m:${shiftMonth(month, 1)}`);
+
+  async function showMonth(ctx: Context) {
+    const u = await who(ctx);
+    if (!u) return;
+    const month = currentMonth();
+    await ctx.reply(await monthText(u, month), { parse_mode: 'HTML', reply_markup: monthNav(month) });
+  }
+  bot.command('month', showMonth);
+  bot.hears(BTN.month, showMonth);
+
+  bot.callbackQuery(/^m:(\d{4}-\d{2})$/, async (ctx) => {
+    const u = await who(ctx);
+    await ctx.answerCallbackQuery();
+    if (!u) return;
+    const month = ctx.match[1];
+    await ctx.editMessageText(await monthText(u, month), { parse_mode: 'HTML', reply_markup: monthNav(month) }).catch(() => {});
+  });
+
+  // ---------- журнал рейсов ----------
+
+  async function flightsView(u: BotUser, month: string) {
+    const reg = await o.regulation();
+    const m = await loadMonth(o.db, u.id, month);
+    const kb = new InlineKeyboard();
+    if (!m) return { text: `✈️ <b>${monthName(month)}</b>\nРейсов пока нет.`, kb: monthNavFlights(kb, month) };
+    const v = viewMonth(reg, month, m.state);
+    if (!v.flights.length) return { text: `✈️ <b>${monthName(month)}</b>\nРейсов пока нет. Напишите, например: <code>05.12 TAS-DXB 6:00 3:02 9:42</code>`, kb: monthNavFlights(kb, month) };
+    const shown = v.flights.slice(-20);
+    const lines = [`✈️ <b>${monthName(month)}</b> · ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`, ''];
+    if (v.flights.length > shown.length) lines.push(`…и ещё ${v.flights.length - shown.length} раньше (все — на сайте)`);
+    shown.forEach((f) => lines.push(flightLine(f)));
+    lines.push('', 'Чтобы удалить рейс, нажмите на него ниже.');
+    shown.forEach((f, i) => {
+      kb.text(`🗑 ${dm(f.date)} ${f.route || ''}`.trim(), `d:${month}:${f.id}`);
+      if (i % 2 === 1) kb.row();
+    });
+    kb.row();
+    return { text: lines.join('\n'), kb: monthNavFlights(kb, month) };
+  }
+  const monthNavFlights = (kb: InlineKeyboard, month: string) =>
+    kb.text(`◀ ${monthName(shiftMonth(month, -1)).split(' ')[0]}`, `f:${shiftMonth(month, -1)}`).text(`${monthName(shiftMonth(month, 1)).split(' ')[0]} ▶`, `f:${shiftMonth(month, 1)}`);
+
+  async function showFlights(ctx: Context) {
+    const u = await who(ctx);
+    if (!u) return;
+    const { text, kb } = await flightsView(u, currentMonth());
+    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+  }
+  bot.command('flights', showFlights);
+  bot.hears(BTN.flights, showFlights);
+
+  bot.callbackQuery(/^f:(\d{4}-\d{2})$/, async (ctx) => {
+    const u = await who(ctx);
+    await ctx.answerCallbackQuery();
+    if (!u) return;
+    const { text, kb } = await flightsView(u, ctx.match[1]);
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^d:(\d{4}-\d{2}):([\w-]{1,40})$/, async (ctx) => {
+    const u = await who(ctx);
+    if (!u) return ctx.answerCallbackQuery();
+    const [, month, id] = ctx.match;
+    const n = await removeFlights(o.db, await o.regulation(), u.id, month, [id]);
+    await ctx.answerCallbackQuery({ text: n ? 'Рейс удалён' : 'Уже удалён' });
+    const { text, kb } = await flightsView(u, month);
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^u:([\w-]{6,16})$/, async (ctx) => {
+    const u = await who(ctx);
+    const item = undo.get(ctx.match[1]);
+    if (!u || !item || item.userId !== u.id) return ctx.answerCallbackQuery({ text: 'Отменить уже нельзя' });
+    undo.delete(ctx.match[1]);
+    const n = await removeFlights(o.db, await o.regulation(), u.id, item.month, item.ids);
+    await ctx.answerCallbackQuery({ text: n ? 'Отменено' : 'Уже удалено' });
+    await ctx.editMessageText(`↩️ Отменено: ${n} ${plural(n)} за ${monthName(item.month)}.`).catch(() => {});
+  });
+
+  // ---------- PDF-отчёт ----------
+
+  async function sendPdf(ctx: Context) {
+    const u = await who(ctx);
+    if (!u || !(await requirePro(ctx, u, 'PDF-отчёт'))) return;
+    const reg = await o.regulation();
+    const month = currentMonth();
+    const m = await loadMonth(o.db, u.id, month);
+    if (!m) return ctx.reply(`За ${monthName(month)} ещё нет расчёта.`);
+    const state = sanitize(reg, { ...m.state, month } as Partial<AppState>);
+    const [p] = await o.db.select().from(profiles).where(eq(profiles.userId, u.id)).limit(1);
+    let recon = null;
+    if (m.payslipId) {
+      const [ps] = await o.db
+        .select({ parsed: payslips.parsed, filename: payslips.filename, createdAt: payslips.createdAt })
+        .from(payslips)
+        .where(eq(payslips.id, m.payslipId))
+        .limit(1);
+      if (ps) recon = { rows: reconcile(reg, m.state.settings as Settings, ps.parsed as Payslip, toMonthInput(state)), filename: ps.filename, uploadedAt: ps.createdAt };
+    }
+    await ctx.replyWithChatAction('upload_document');
+    try {
+      const pdf = await renderReport(reg, {
+        month,
+        state: { norm: state.norm, periods: state.periods, extras: state.extras, settings: { ...DEFAULT_SETTINGS, ...m.state.settings } },
+        profile: (p?.data as Record<string, string>) ?? null,
+        recon,
+        siteUrl: site,
+        generatedAt: new Date(),
+      });
+      await ctx.replyWithDocument(new InputFile(pdf, `CrewPay-${month}.pdf`), { caption: `Отчёт за ${monthName(month)}` });
+    } catch (e) {
+      await ctx.reply(`Не удалось построить отчёт: ${e instanceof Error ? e.message : 'ошибка'}. Проверьте данные на сайте.`);
+    }
+  }
+  bot.command('pdf', sendPdf);
+  bot.hears(BTN.pdf, sendPdf);
+
+  // ---------- расчётный листок ----------
+
+  bot.on('message:document', async (ctx) => {
+    const u = await who(ctx);
+    if (!u) return;
+    const doc = ctx.message.document;
+    if (doc.mime_type !== 'application/pdf' && !/\.pdf$/i.test(doc.file_name ?? '')) return ctx.reply('Пришлите расчётный листок в PDF.');
+    if (!(await requirePro(ctx, u, 'Загрузка расчётного листка'))) return;
+    if ((doc.file_size ?? 0) > 5 * 1024 * 1024) return ctx.reply('Файл больше 5 МБ.');
+    await ctx.replyWithChatAction('typing');
+    const file = await ctx.getFile();
+    const res = await fetch(`https://api.telegram.org/file/bot${o.token}/${file.file_path}`);
+    if (!res.ok) return ctx.reply('Не удалось скачать файл из Telegram, попробуйте ещё раз.');
+    const reg = await o.regulation();
+    try {
+      const r = await storePayslip(o.db, reg, u.id, doc.file_name ?? 'payslip.pdf', new Uint8Array(await res.arrayBuffer()));
+      const month = r.parsed.month!;
+      const lines = [`🧾 Листок за <b>${monthName(month)}</b> распознан.`];
+      if (r.parsed.gross) lines.push(`Начислено: ${money(r.parsed.gross)}`);
+      if (r.parsed.net) lines.push(`К выплате по листку: <b>${money(r.parsed.net)} сум</b>`);
+      const m = await loadMonth(o.db, u.id, month);
+      if (m) {
+        const state = sanitize(reg, { ...m.state, month } as Partial<AppState>);
+        const rows = reconcile(reg, m.state.settings as Settings, r.parsed, toMonthInput(state));
+        const bad = rows.filter((x) => !x.ok);
+        lines.push('', bad.length ? `⚠️ Расхождений со сохранённым расчётом: ${bad.length}` : `✅ Все ${rows.length} строк совпадают с расчётом`);
+        for (const x of bad.slice(0, 8)) lines.push(`• ${esc(x.label)}: листок ${money(x.slip)}, расчёт ${money(x.calc)}`);
+      } else lines.push('', 'Расчёта за этот месяц ещё нет — откройте сайт, листок уже там: месяц заполнится из него.');
+      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
+    } catch (e) {
+      await ctx.reply(e instanceof PayslipError ? e.message : 'Не удалось обработать листок.');
+    }
+  });
+
+  // ---------- администратор ----------
+
+  bot.callbackQuery(/^a:([0-9a-f-]{36}):(active|blocked)$/, async (ctx) => {
+    const admin = ctx.from ? await userByTelegram(o.db, ctx.from.id) : null;
+    if (!admin || !o.admins.has(admin.email)) return ctx.answerCallbackQuery({ text: 'Только для администратора' });
+    const [, userId, status] = ctx.match;
+    const [target] = await o.db.select({ email: users.email, telegramId: users.telegramId }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!target) return ctx.answerCallbackQuery({ text: 'Пользователь не найден' });
+    await setAccess(o.db, userId, status as 'active' | 'blocked', o.trialDays);
+    await ctx.answerCallbackQuery({ text: status === 'active' ? 'Доступ открыт' : 'Отклонено' });
+    await ctx
+      .editMessageText(`${status === 'active' ? '✅ Доступ открыт' : '❌ Отклонено'}: ${esc(target.email)}`, { parse_mode: 'HTML' })
+      .catch(() => {});
+    if (status === 'active' && target.telegramId)
+      await bot.api.sendMessage(target.telegramId, '✅ Администратор открыл доступ к CrewPay — можно пользоваться.', { reply_markup: mainKeyboard }).catch(() => {});
+  });
+
+  /** Новая регистрация → администраторам с подключённым Telegram, с кнопками решения. */
+  async function notifyNewUser(u: { id: string; email: string; name: string }) {
+    const rows = await o.db.select({ email: users.email, telegramId: users.telegramId }).from(users);
+    const targets = rows.filter((r) => o.admins.has(r.email) && r.telegramId);
+    const kb = new InlineKeyboard().text('✅ Открыть доступ', `a:${u.id}:active`).text('❌ Отклонить', `a:${u.id}:blocked`);
+    for (const t of targets)
+      await bot.api
+        .sendMessage(t.telegramId!, `🆕 Новая регистрация в CrewPay\n<b>${esc(u.email)}</b>${u.name ? ` · ${esc(u.name)}` : ''}`, { parse_mode: 'HTML', reply_markup: kb })
+        .catch((e) => console.error('telegram notify:', e));
+  }
+
+  // ---------- рейсы сообщением ----------
+
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text;
+    if (text.startsWith('/')) return ctx.reply('Не знаю такой команды. /help — что умеет бот.');
+    const u = await who(ctx);
+    if (!u) return;
+    if (!(await requirePro(ctx, u, 'Журнал рейсов'))) return;
+    const reg = await o.regulation();
+    const r = await addFlightsFromText(o.db, reg, u.id, text);
+    if (!r.added.length) {
+      const why = r.needSetup
+        ? 'Сначала откройте сайт, выберите должность, укажите оклад и нажмите «Сохранить» — бот возьмёт их оттуда.'
+        : `Не понял. Пример: <code>05.12 TAS-DXB 6:00 3:02 9:42</code>${r.rejected[0] ? `\n(${esc(r.rejected[0].reason)})` : ''}`;
+      return ctx.reply(why, { parse_mode: 'HTML', reply_markup: r.needSetup ? linkHint() : undefined });
+    }
+    for (const a of r.added) {
+      const m = await loadMonth(o.db, u.id, a.month);
+      const v = m ? viewMonth(reg, a.month, m.state) : null;
+      const lines = [`✅ ${a.flights.length === 1 ? 'Добавлен рейс' : `Добавлено ${a.flights.length} ${plural(a.flights.length)}`} · ${monthName(a.month)}`];
+      a.flights.forEach((f) => lines.push(flightLine(f)));
+      if (v) {
+        lines.push('', `За месяц: ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`);
+        if (!v.result.errors.length) lines.push(`💰 К выплате ≈ <b>${money(v.result.net)} сум</b>`);
+      }
+      const key = randomBytes(6).toString('base64url');
+      undo.set(key, { userId: u.id, month: a.month, ids: a.flights.map((f) => f.id), at: Date.now() });
+      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('↩️ Отменить', `u:${key}`), link_preview_options: { is_disabled: true } });
+    }
+    if (r.rejected.length)
+      await ctx.reply(`Не добавлено:\n${r.rejected.slice(0, 10).map((x) => `• ${esc(x.line)} — ${esc(x.reason)}`).join('\n')}`, { parse_mode: 'HTML' });
+    // Старые ключи отмены больше часа не нужны.
+    for (const [k, v] of undo) if (Date.now() - v.at > 3600_000) undo.delete(k);
+  });
+
+  return {
+    bot,
+    notifyNewUser,
+    /** Имя бота для ссылок t.me/<имя>; известно после init(). */
+    username: () => bot.botInfo?.username ?? null,
+    async init(webhookUrl: string | null) {
+      await bot.init();
+      await bot.api.setMyCommands([
+        { command: 'month', description: 'Итог месяца' },
+        { command: 'flights', description: 'Мои рейсы' },
+        { command: 'pdf', description: 'PDF-отчёт' },
+        { command: 'help', description: 'Как пользоваться' },
+      ]);
+      if (webhookUrl) {
+        await bot.api.setWebhook(webhookUrl, { secret_token: webhookSecret(o.token), allowed_updates: ['message', 'callback_query'] });
+        console.log(`telegram: @${bot.botInfo.username}, вебхук ${webhookUrl}`);
+      } else {
+        await bot.api.deleteWebhook();
+        bot.start({ allowed_updates: ['message', 'callback_query'] }).catch((e) => console.error('telegram polling:', e));
+        console.log(`telegram: @${bot.botInfo.username}, long polling`);
+      }
+    },
+  };
+}
+
+function plural(n: number): string {
+  const a = n % 10;
+  const b = n % 100;
+  if (a === 1 && b !== 11) return 'рейс';
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return 'рейса';
+  return 'рейсов';
+}

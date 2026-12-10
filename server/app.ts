@@ -4,8 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { and, desc, eq, ilike, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { calculateMonth } from '../src/calc/engine';
-import { type Payslip, parsePayslip, payslipToInput, reconcile } from '../src/calc/payslip';
+import { type Payslip, reconcile } from '../src/calc/payslip';
 import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
 import { type AppState, sanitize, toMonthInput } from '../src/state';
 import {
@@ -25,11 +24,14 @@ import {
 } from './auth';
 import { Pow } from './captcha';
 import { type PaymentsConfig, checkoutUrl, enabledProviders, mountPayments } from './payments';
-import { grantPro } from './subscription';
+import { grantPro, setAccess } from './subscription';
+import { accessOf as accessOfUser, planOf as planOfUser } from './plan';
+import { MAX_PDF, PayslipError, storePayslip } from './payslips';
+import { createLinkCode, unlinkTelegram } from './bot-service';
 import type { DB } from './db';
-import { extractItems } from './pdftext';
 import { renderReport } from './report';
-import { months, orders, payslips, profiles, proRequests, sessions, users } from './schema';
+import { monthKey, stateSchema, totalsOf } from './monthstate';
+import { months, orders, payslips, profiles, proRequests, users } from './schema';
 
 export interface AppOptions {
   db: DB;
@@ -47,6 +49,11 @@ export interface AppOptions {
   payments?: PaymentsConfig;
   /** Реквизиты и контакты для страницы «Условия и контакты». */
   legal?: LegalInfo;
+  /** Telegram-бот: имя для ссылок и уведомление администраторов о регистрации. */
+  telegram?: {
+    username: () => string | null;
+    notifyNewUser: (u: { id: string; email: string; name: string }) => Promise<void>;
+  };
 }
 
 export interface LegalInfo {
@@ -57,7 +64,7 @@ export interface LegalInfo {
   phone?: string;
 }
 
-export type Access = 'pending' | 'active' | 'blocked';
+export type { Access } from './plan';
 
 export interface PlanOptions {
   /** Пробный Pro при регистрации, дней (0 — без пробного периода). */
@@ -76,49 +83,6 @@ export const PRO_TERMS = [1, 3, 6, 12] as const;
 type User = NonNullable<Awaited<ReturnType<typeof userBySession>>>;
 type Env = { Variables: { user: User | null } };
 
-const MAX_PDF = 5 * 1024 * 1024;
-
-const periodSchema = z
-  .object({
-    category: z.enum(['pilot', 'cabin']),
-    positionId: z.string().max(64),
-    aircraft: z.number().int().min(-1).max(20),
-    hours: z.string().max(20),
-    nightHours: z.string().max(20),
-    holidayHours: z.string().max(20),
-    nightHolidayHours: z.string().max(20),
-    deadheadHours: z.string().max(20),
-    worked: z.string().max(20),
-    statusId: z.string().max(32),
-    salary: z.string().max(32),
-    rate: z.string().max(32),
-    flights: z
-      .array(
-        z
-          .object({
-            id: z.string().max(40),
-            date: z.string().max(10),
-            route: z.string().max(40),
-            block: z.string().max(10),
-            night: z.string().max(10),
-            duty: z.string().max(10),
-            dh: z.boolean(),
-          })
-          .strict(),
-      )
-      .max(200)
-      .optional(),
-  })
-  .strict();
-
-const stateSchema = z.object({
-  norm: z.string().max(20),
-  periods: z.array(periodSchema).min(1).max(4),
-  extras: z.array(z.object({ title: z.string().max(80), amount: z.string().max(32) })).max(20),
-  settings: z.object({ over94Mode: z.enum(['replace', 'additive']), proportionBasis: z.enum(['days', 'hours']) }),
-});
-
-const monthKey = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
 const profileSchema = z.object({
   name: z.string().max(120).default(''),
@@ -129,13 +93,6 @@ const profileSchema = z.object({
   settings: z.record(z.string().max(32), z.string().max(32)).default({}),
   theme: z.enum(['system', 'light', 'dark']).default('system'),
 });
-
-function totalsOf(reg: Regulation, month: string, st: z.infer<typeof stateSchema>) {
-  const state = sanitize(reg, { ...st, month } as Partial<AppState>);
-  const r = calculateMonth(reg, st.settings as Settings, toMonthInput(state));
-  if (r.errors.length) return { errors: r.errors };
-  return { total: r.total, net: r.net, tax: r.tax, piece: r.piece, time: r.time, extras: r.extras };
-}
 
 export function createApp(opts: AppOptions) {
   const { db } = opts;
@@ -190,9 +147,7 @@ export function createApp(opts: AppOptions) {
     return u;
   };
 
-  /** Доступ к приложению решает администратор; сам администратор — всегда с доступом. */
-  const accessOf = (u: Pick<User, 'email' | 'status'>): Access =>
-    admins.has(u.email) ? 'active' : u.status === 'active' || u.status === 'blocked' ? u.status : 'pending';
+  const accessOf = (u: Parameters<typeof accessOfUser>[1]) => accessOfUser(admins, u);
 
   const requireActive = (c: Context<Env>) => {
     const u = requireUser(c);
@@ -202,16 +157,7 @@ export function createApp(opts: AppOptions) {
     return u;
   };
 
-  const planOf = (u: Pick<User, 'email' | 'proUntil' | 'proSource'>) => {
-    const admin = admins.has(u.email);
-    const until = u.proUntil ? new Date(u.proUntil) : null;
-    return {
-      pro: admin || (!!until && until.getTime() > Date.now()),
-      until: admin ? null : (until?.toISOString() ?? null),
-      source: admin ? 'admin' : (u.proSource ?? null),
-      admin,
-    };
-  };
+  const planOf = (u: Parameters<typeof planOfUser>[1]) => planOfUser(admins, u);
 
   const requirePro = (c: Context<Env>) => {
     const u = requireActive(c);
@@ -304,6 +250,7 @@ export function createApp(opts: AppOptions) {
     await db.insert(profiles).values({ userId: u.id, data: { name: u.name } });
     const s = await createSession(db, u.id);
     setSession(c, s.token);
+    if (accessOf(u) === 'pending') opts.telegram?.notifyNewUser({ id: u.id, email: u.email, name: u.name }).catch(() => {});
     return c.json({ user: { id: u.id, email: u.email, name: u.name }, plan: planOf(u), access: accessOf(u) }, 201);
   });
 
@@ -352,7 +299,24 @@ export function createApp(opts: AppOptions) {
       plan: planOf(u),
       access: accessOf(u),
       request: await openRequest(u.id),
+      telegram: { linked: !!u.telegramId, username: u.telegramUsername ?? null, bot: opts.telegram?.username() ?? null },
     });
+  });
+
+  // ---------- Telegram ----------
+
+  app.post('/api/telegram/link', async (c) => {
+    const u = requireActive(c);
+    const bot = opts.telegram?.username();
+    if (!bot) throw new HttpError(400, 'Бот пока не подключён к сайту');
+    const code = await createLinkCode(db, u.id);
+    return c.json({ url: `https://t.me/${bot}?start=${code}` });
+  });
+
+  app.delete('/api/telegram', async (c) => {
+    const u = requireUser(c);
+    await unlinkTelegram(db, u.id);
+    return c.json({ ok: true });
   });
 
   // Ставки и коэффициенты — только тем, кому администратор открыл доступ.
@@ -475,24 +439,11 @@ export function createApp(opts: AppOptions) {
     const body = z.object({ email: z.string().max(254), status: z.enum(['active', 'blocked', 'pending']) }).parse(await c.req.json());
     const email = normalizeEmail(body.email);
     if (admins.has(email)) throw new HttpError(400, 'Доступ администратора не меняется');
-    const [u] = await db
-      .select({ id: users.id, email: users.email, status: users.status, proUntil: users.proUntil, proSource: users.proSource })
-      .from(users)
-      .where(eq(users.email, email))
-      .limit(1);
+    const [u] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.email, email)).limit(1);
     if (!u) throw new HttpError(404, 'Пользователь с таким email не найден');
-    const firstOpen = body.status === 'active' && u.status === 'pending' && !u.proUntil && !u.proSource;
-    const set: Partial<typeof users.$inferInsert> = { status: body.status };
-    if (firstOpen && trialDays > 0) {
-      set.proUntil = new Date(Date.now() + trialDays * 864e5);
-      set.proSource = 'trial';
-    }
-    await db.update(users).set(set).where(eq(users.id, u.id));
-    // Закрыли доступ — выходим из всех сессий пользователя.
-    if (body.status !== 'active') await db.delete(sessions).where(eq(sessions.userId, u.id));
+    const next = { email: u.email, ...(await setAccess(db, u.id, body.status, trialDays)) };
     console.log(`access: ${admin.email} → ${email}: ${body.status}`);
-    const next = { ...u, ...set };
-    return c.json({ email: u.email, access: accessOf(next as typeof u), plan: planOf(next as typeof u) });
+    return c.json({ email: u.email, access: accessOf(next), plan: planOf(next) });
   });
 
   // Восстановления по почте нет — администратор выдаёт временный пароль и передаёт его пользователю.
@@ -576,24 +527,14 @@ export function createApp(opts: AppOptions) {
     const file = form.get('file');
     if (!(file instanceof File)) throw new HttpError(400, 'Прикрепите PDF расчётного листка');
     if (file.size > MAX_PDF) throw new HttpError(413, 'Файл больше 5 МБ');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new HttpError(415, 'Это не PDF-файл');
-
-    let parsed: Payslip;
+    let row;
     try {
-      parsed = parsePayslip(await extractItems(bytes.slice()));
-    } catch {
-      throw new HttpError(422, 'Не удалось прочитать PDF');
+      row = await storePayslip(db, await opts.regulation(), u.id, file.name, new Uint8Array(await file.arrayBuffer()));
+    } catch (e) {
+      if (e instanceof PayslipError) throw new HttpError(e.status, e.message);
+      throw e;
     }
-    if (!parsed.month || !parsed.accruals.length)
-      throw new HttpError(422, 'Не похоже на расчётный листок: не найдены месяц и начисления');
-
-    const reg = await opts.regulation();
-    const imported = payslipToInput(reg, parsed);
-    const [row] = await db
-      .insert(payslips)
-      .values({ userId: u.id, month: parsed.month, filename: file.name.slice(0, 200) || 'payslip.pdf', file: Buffer.from(bytes), parsed })
-      .returning({ id: payslips.id, createdAt: payslips.createdAt });
+    const { parsed, imported } = row;
     return c.json({ id: row.id, filename: file.name, createdAt: row.createdAt, parsed, imported }, 201);
   });
 

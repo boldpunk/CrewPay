@@ -1,6 +1,6 @@
 import { findPosition, statusesFor } from './calc/engine';
-import { parseHours, parseMoney } from './calc/format';
-import type { FlightForm } from './calc/flights';
+import { num, parseHours, parseMoney } from './calc/format';
+import { type FlightForm, summarizeFlights } from './calc/flights';
 import type { Payslip } from './calc/payslip';
 import type { Category, MonthInput, PeriodInput, Regulation, Settings } from './calc/types';
 import { DEFAULT_SETTINGS } from './calc/types';
@@ -273,4 +273,15 @@ export function toMonthInput(s: AppState): MonthInput {
     })),
     extras: s.extras.map((x) => ({ title: x.title, amount: parseMoney(x.amount) })),
   };
+}
+
+/** Итоги журнала рейсов → поля налёта периода (сайт и бот считают одинаково). */
+export function syncFlightsToPeriod(reg: Regulation, month: string, p: PeriodForm) {
+  const t = summarizeFlights(reg, month, p.flights);
+  const v = (x: number) => (x ? num(x) : '');
+  p.hours = v(t.hours);
+  p.nightHours = v(t.nightHours);
+  p.holidayHours = v(t.holidayHours);
+  p.nightHolidayHours = v(t.nightHolidayHours);
+  p.deadheadHours = v(t.deadheadHours);
 }

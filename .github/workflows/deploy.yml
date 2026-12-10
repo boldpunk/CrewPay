@@ -66,8 +66,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Сейчас сайт и бот работают на Railway (деплой сам по push в main). Деплой на свой сервер по SSH —
+  # только если задана переменная репозитория DEPLOY_VPS=true.
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && vars.DEPLOY_VPS == 'true'
     needs: build-and-push
     runs-on: ubuntu-latest
     permissions:

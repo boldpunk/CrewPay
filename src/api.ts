@@ -16,6 +16,13 @@ export interface Plan {
   admin: boolean;
 }
 
+/** Привязка Telegram-бота: подключён ли и имя бота для ссылок (null — бот на сервере не настроен). */
+export interface TelegramLink {
+  linked: boolean;
+  username: string | null;
+  bot: string | null;
+}
+
 /** Решение администратора о доступе к приложению. */
 export type AccessState = 'pending' | 'active' | 'blocked';
 
@@ -156,7 +163,12 @@ export const api = {
       return false;
     }
   },
-  me: () => req<{ user: Account; profile: ServerProfile; plan: Plan; access: AccessState; request: ProRequest | null }>('api/me', { cache: 'no-store' }),
+  me: () =>
+    req<{ user: Account; profile: ServerProfile; plan: Plan; access: AccessState; request: ProRequest | null; telegram?: TelegramLink }>('api/me', {
+      cache: 'no-store',
+    }),
+  linkTelegram: () => req<{ url: string }>('api/telegram/link', { method: 'POST' }),
+  unlinkTelegram: () => req<{ ok: true }>('api/telegram', { method: 'DELETE' }),
   regulation: () => req<unknown>('api/regulation', { cache: 'no-store' }),
   challenge: () => req<PowChallenge>('api/auth/challenge', { cache: 'no-store' }),
   register: (body: { email: string; password: string; name: string; captcha: PowSolution; website: string; accept: boolean }) =>

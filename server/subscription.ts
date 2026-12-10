@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import type { DB } from './db';
-import { proGrants, proRequests, users } from './schema';
+import { proGrants, proRequests, sessions, users } from './schema';
 
 export type Tx = Parameters<Parameters<DB['transaction']>[0]>[0];
 
@@ -42,4 +42,28 @@ export async function revokeMonths(db: DB | Tx, userId: string, months: number, 
     .set({ proUntil: active ? until : null, proSource: active ? 'paid' : null })
     .where(eq(users.id, userId));
   await db.insert(proGrants).values({ userId, months: -months, until: active ? until : null, grantedBy: by });
+}
+
+export type AccessStatus = 'active' | 'blocked' | 'pending';
+
+/**
+ * Открыть или закрыть доступ (сайт и бот). При первом открытии начинается пробный Pro.
+ * Закрытие доступа завершает все сессии пользователя.
+ */
+export async function setAccess(db: DB, userId: string, status: AccessStatus, trialDays: number) {
+  const [u] = await db
+    .select({ status: users.status, proUntil: users.proUntil, proSource: users.proSource })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!u) throw new Error('user not found');
+  const firstOpen = status === 'active' && u.status === 'pending' && !u.proUntil && !u.proSource;
+  const set: Partial<typeof users.$inferInsert> = { status };
+  if (firstOpen && trialDays > 0) {
+    set.proUntil = new Date(Date.now() + trialDays * 864e5);
+    set.proSource = 'trial';
+  }
+  await db.update(users).set(set).where(eq(users.id, userId));
+  if (status !== 'active') await db.delete(sessions).where(eq(sessions.userId, userId));
+  return { ...u, ...set };
 }

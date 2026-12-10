@@ -3,6 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import regJson from '../data/regulation.json';
 import { createApp } from '../server/app';
 import { Pow, solve } from '../server/captcha';
+import { addFlightsFromText, createLinkCode, currentMonth, loadMonth, redeemLinkCode, removeFlights, shiftMonth, today, userByTelegram, viewMonth } from '../server/bot-service';
+import { createTelegram } from '../server/telegram';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 import { connect, migrate, needsTls } from '../server/db';
 import { extractItems } from '../server/pdftext';
@@ -73,6 +77,7 @@ describe('Парсер расчётного листка (синтетическ
 
 describe.skipIf(!URL_)('API (Postgres)', () => {
   const { db, pool } = connect(URL_ ?? 'postgres://x@localhost/x');
+  const notified: string[] = [];
   const app = createApp({
     db,
     regulation: async () => reg,
@@ -80,6 +85,7 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     pow: new Pow({ max: 2000, minMs: 0 }),
     registerLimit: 100,
     plan: { trialDays: 7, price: 29000, adminEmails: ['admin@example.com'] },
+    telegram: { username: () => 'crewpay_test_bot', notifyNewUser: async (u) => void notified.push(u.email) },
     payments: {
       payme: { merchantId: 'merchant-1', key: 'payme-key' },
       click: { serviceId: '111', merchantId: '222', secretKey: 'click-secret' },
@@ -138,7 +144,7 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
   };
 
   beforeAll(async () => {
-    await pool.query('drop table if exists app_settings, click_transactions, payme_transactions, orders, pro_grants, pro_requests, payslips, months, profiles, sessions, users cascade');
+    await pool.query('drop table if exists telegram_links, app_settings, click_transactions, payme_transactions, orders, pro_grants, pro_requests, payslips, months, profiles, sessions, users cascade');
     await migrate(pool);
   });
   afterAll(async () => {
@@ -595,5 +601,165 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     cookie = '';
     expect((await call('/api/auth/login', { method: 'POST', json: { email: 'pw@example.com', password: 'new-password' } })).status).toBe(401);
     expect((await call('/api/auth/login', { method: 'POST', json: { email: 'pw@example.com', password: reset.password } })).status).toBe(200);
+  });
+  it('Telegram: привязка, рейсы сообщением, итог, удаление; уведомление админу о регистрации', async () => {
+    cookie = '';
+    const r = await register({ email: 'tgpilot@example.com', password: 'password1' });
+    cookie = r.headers.get('set-cookie')!.split(';')[0];
+    const [{ id: userId }] = (await pool.query(`select id from users where email = 'tgpilot@example.com'`)).rows;
+
+    const link = await (await call('/api/telegram/link', { method: 'POST' })).json();
+    expect(link.url).toMatch(/^https:\/\/t\.me\/crewpay_test_bot\?start=[\w-]{16}$/);
+    const code = link.url.split('start=')[1];
+    expect(await redeemLinkCode(db, 'wrong-code-123', { id: 555 })).toBeNull();
+    const u = await redeemLinkCode(db, code, { id: 555, username: 'tgpilot' });
+    expect(u?.email).toBe('tgpilot@example.com');
+    expect(await redeemLinkCode(db, code, { id: 555 })).toBeNull(); // одноразовый
+    expect((await (await call('/api/me')).json()).telegram).toMatchObject({ linked: true, username: 'tgpilot', bot: 'crewpay_test_bot' });
+
+    // Без сохранённого месяца бот просит заполнить расчёт на сайте.
+    const none = await addFlightsFromText(db, reg, userId, '05.12 TAS-DXB 6:00 3:02 9:42', new Date('2026-12-10T08:00:00Z'));
+    expect(none.added).toHaveLength(0);
+    expect(none.needSetup).toBe(true);
+
+    // Ноябрь сохранён на сайте → декабрь создаётся по нему (должность, оклад), налёт — из рейсов.
+    expect((await call('/api/months/2026-11', { method: 'PUT', json: { state } })).status).toBe(200);
+    const now = new Date('2026-12-10T08:00:00Z');
+    const res = await addFlightsFromText(db, reg, userId, '05.12 TAS-DXB 6:00 3:02 9:42\nDXB-TAS 3:04\nчепуха\n30.11 TAS-IST 4:30 1:00', now);
+    expect(res.added.map((a) => [a.month, a.flights.length])).toEqual([
+      ['2026-12', 2],
+      ['2026-11', 1],
+    ]);
+    expect(res.rejected.map((x) => x.line)).toEqual(['чепуха']);
+    const dec = (await loadMonth(db, userId, '2026-12'))!;
+    expect(dec.state.periods[0].positionId).toBe('fa-instructor');
+    expect(dec.state.periods[0].salary).toBe('9 500 000');
+    expect(dec.state.periods[0].flights!.map((f) => f.date)).toEqual(['2026-12-05', '2026-12-10']); // без даты — сегодня
+    expect(dec.state.periods[0].hours).toBe('9,07');
+    expect(dec.state.periods[0].nightHours).toBe('3,03');
+    const v = viewMonth(reg, '2026-12', dec.state);
+    expect(v.result.errors).toEqual([]);
+    expect(v.totals.count).toBe(2);
+    expect(v.result.net).toBeGreaterThan(0);
+
+    // Сайт видит те же рейсы и итоги.
+    const list = await (await call('/api/months')).json();
+    const decRow = list.months.find((m: { month: string }) => m.month === '2026-12');
+    expect(decRow.state.periods[0].flights).toHaveLength(2);
+    expect(decRow.totals.net).toBe(v.result.net);
+
+    // Удаление (кнопка «Отменить» / 🗑).
+    expect(await removeFlights(db, reg, userId, '2026-12', [dec.state.periods[0].flights![0].id])).toBe(1);
+    expect((await loadMonth(db, userId, '2026-12'))!.state.periods[0].hours).toBe('3,07');
+
+    // Повторная привязка того же Telegram к другому аккаунту снимает её с первого.
+    expect((await userByTelegram(db, 555))?.email).toBe('tgpilot@example.com');
+    expect((await call('/api/telegram', { method: 'DELETE' })).status).toBe(200);
+    expect(await userByTelegram(db, 555)).toBeNull();
+    expect(await createLinkCode(db, userId)).toMatch(/^[\w-]{16}$/);
+
+    // Регистрация, ждущая решения, уведомляет администраторов.
+    cookie = '';
+    await register({ email: 'waiting@example.com', password: 'password1' }, { pending: true });
+    expect(notified).toContain('waiting@example.com');
+  });
+  it('Telegram-бот целиком: /start, рейс сообщением, «Отменить», итог месяца, решение администратора', async () => {
+    // Поддельный Bot API: запоминаем, что бот отправил.
+    const sent: { method: string; body: Record<string, any> }[] = [];
+    const fake = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const method = req.url!.split('/').pop()!;
+        const body = raw ? JSON.parse(raw) : {};
+        sent.push({ method, body });
+        const result = method === 'sendMessage' ? { message_id: sent.length, date: 0, chat: { id: body.chat_id, type: 'private' }, text: body.text } : true;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ ok: true, result }));
+      });
+    });
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+    const port = (fake.address() as AddressInfo).port;
+    const tg = createTelegram({
+      token: '123:TEST',
+      db,
+      regulation: async () => reg,
+      admins: new Set(['admin@example.com']),
+      trialDays: 7,
+      siteUrl: 'https://crewpay.test',
+      botConfig: {
+        client: { apiRoot: `http://127.0.0.1:${port}` },
+        botInfo: { id: 1, is_bot: true, first_name: 'CrewPay', username: 'crewpay_test_bot' } as any,
+      },
+    });
+    let uid = 1000;
+    const from = (id: number) => ({ id, is_bot: false, first_name: 'Test', username: `u${id}` });
+    const text = (id: number, t: string) =>
+      tg.bot.handleUpdate({
+        update_id: uid++,
+        message: {
+          message_id: uid,
+          date: 0,
+          chat: { id, type: 'private', first_name: 'Test' },
+          from: from(id),
+          text: t,
+          ...(t.startsWith('/') ? { entities: [{ type: 'bot_command', offset: 0, length: t.split(' ')[0].length }] } : {}),
+        },
+      } as any);
+    const click = (id: number, data: string) =>
+      tg.bot.handleUpdate({
+        update_id: uid++,
+        callback_query: { id: String(uid), from: from(id), chat_instance: 'x', data, message: { message_id: 1, date: 0, chat: { id, type: 'private' } } },
+      } as any);
+    const lastText = () => [...sent].reverse().find((x) => x.method === 'sendMessage' || x.method === 'editMessageText')!.body.text as string;
+
+    try {
+      // Не подключён.
+      await text(701, 'привет');
+      expect(lastText()).toContain('не подключён');
+
+      cookie = '';
+      const r = await register({ email: 'botuser@example.com', password: 'password1' });
+      cookie = r.headers.get('set-cookie')!.split(';')[0];
+      const [{ id: userId }] = (await pool.query(`select id from users where email = 'botuser@example.com'`)).rows;
+      const prev = shiftMonth(currentMonth(), -1);
+      expect((await call(`/api/months/${prev}`, { method: 'PUT', json: { state } })).status).toBe(200);
+
+      await text(701, `/start ${await createLinkCode(db, userId)}`);
+      expect(sent.some((x) => x.method === 'sendMessage' && String(x.body.text).includes('Telegram подключён'))).toBe(true);
+
+      const d = today();
+      await text(701, `${d.slice(8, 10)}.${d.slice(5, 7)} TAS-DXB 6:00 3:02 9:42`);
+      const added = [...sent].reverse().find((x) => x.method === 'sendMessage' && String(x.body.text).includes('Добавлен рейс'))!;
+      expect(added.body.text).toContain('TAS-DXB · 6:00 · ночь 3:02 · раб. 9:42');
+      expect(added.body.text).toContain('К выплате ≈');
+      const undoData = added.body.reply_markup.inline_keyboard[0][0].callback_data as string;
+      expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights).toHaveLength(1);
+
+      await click(701, undoData);
+      expect(lastText()).toContain('Отменено: 1 рейс');
+      expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights).toHaveLength(0);
+
+      await text(701, '📊 Итог месяца');
+      expect(lastText()).toContain('К выплате');
+      expect(lastText()).toContain('Справочный расчёт');
+
+      // Администратор с подключённым Telegram решает заявку кнопкой.
+      const [{ id: adminId }] = (await pool.query(`select id from users where email = 'admin@example.com'`)).rows;
+      await redeemLinkCode(db, await createLinkCode(db, adminId), { id: 900 });
+      cookie = '';
+      await register({ email: 'newcomer@example.com', password: 'password1' }, { pending: true });
+      const [{ id: newId }] = (await pool.query(`select id from users where email = 'newcomer@example.com'`)).rows;
+      await tg.notifyNewUser({ id: newId, email: 'newcomer@example.com', name: '' });
+      const note = [...sent].reverse().find((x) => x.method === 'sendMessage' && x.body.chat_id === 900)!;
+      expect(note.body.text).toContain('newcomer@example.com');
+      await click(701, `a:${newId}:active`); // не администратор
+      expect((await pool.query(`select status from users where id = $1`, [newId])).rows[0].status).toBe('pending');
+      await click(900, note.body.reply_markup.inline_keyboard[0][0].callback_data);
+      expect((await pool.query(`select status, pro_source from users where id = $1`, [newId])).rows[0]).toMatchObject({ status: 'active', pro_source: 'trial' });
+      expect(lastText()).toContain('Доступ открыт');
+    } finally {
+      fake.close();
+    }
   });
 });

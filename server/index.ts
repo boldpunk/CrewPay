@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import type { Regulation } from '../src/calc/types';
 import { createApp } from './app';
 import { purgeExpiredSessions } from './auth';
+import { webhookCallback } from 'grammy';
 import { Pow } from './captcha';
+import { createTelegram, webhookSecret } from './telegram';
 import { connect, migrate } from './db';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -32,7 +34,27 @@ const { db, pool } = connect(DATABASE_URL);
 await migrate(pool);
 await regulation();
 
+// Telegram-бот — если задан BOT_TOKEN. Вебхук на публичный адрес сервиса (Railway даёт RAILWAY_PUBLIC_DOMAIN).
+const adminEmails = (process.env.ADMIN_EMAIL ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+const trialDays = Number(process.env.PRO_TRIAL_DAYS || 7);
+const BOT_TOKEN = process.env.BOT_TOKEN?.trim();
+const publicUrl =
+  process.env.PUBLIC_URL?.replace(/\/$/, '') ||
+  (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
+  (process.env.SITE_URL?.startsWith('https://') ? process.env.SITE_URL.replace(/\/$/, '') : '');
+const telegram = BOT_TOKEN
+  ? createTelegram({
+      token: BOT_TOKEN,
+      db,
+      regulation,
+      admins: new Set(adminEmails),
+      trialDays,
+      siteUrl: process.env.SITE_URL || publicUrl || 'https://crewpay.uz',
+    })
+  : null;
+
 const app = createApp({
+  telegram: telegram ?? undefined,
   db,
   regulation,
   siteUrl: process.env.SITE_URL,
@@ -62,15 +84,16 @@ const app = createApp({
     phone: process.env.CONTACT_PHONE ?? '',
   },
   plan: {
-    trialDays: Number(process.env.PRO_TRIAL_DAYS || 7),
+    trialDays,
     price: Number(process.env.PRO_PRICE || 29000),
-    adminEmails: (process.env.ADMIN_EMAIL ?? '').split(','),
+    adminEmails,
     contactUrl: process.env.PRO_CONTACT_URL ?? '',
   },
 });
 
 // Относительные пути сборки ломаются на адресе со слешем в конце.
 app.get('/legal/', (c) => c.redirect('/legal', 301));
+if (telegram) app.post('/telegram/webhook', webhookCallback(telegram.bot, 'hono', { secretToken: webhookSecret(BOT_TOKEN!) }));
 app.use('/assets/*', serveStatic({ root: STATIC_DIR, onFound: (_p, c) => c.header('cache-control', 'public, max-age=31536000, immutable') }));
 app.use('*', serveStatic({ root: STATIC_DIR }));
 // Одностраничное приложение: всё, что не файл и не API, отдаёт index.html.
@@ -79,6 +102,11 @@ app.get('*', serveStatic({ root: STATIC_DIR, path: 'index.html' }));
 setInterval(() => purgeExpiredSessions(db).catch(() => {}), 6 * 3600_000).unref();
 
 const server = serve({ fetch: app.fetch, port: PORT }, (info) => console.log(`CrewPay: http://localhost:${info.port}`));
+
+// Бот запускается после сервера: Telegram сразу начнёт слать обновления на вебхук.
+telegram
+  ?.init(publicUrl ? `${publicUrl}/telegram/webhook` : null)
+  .catch((e) => console.error('telegram: не удалось запустить бота —', e instanceof Error ? e.message : e));
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.on(sig, () => {

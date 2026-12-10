@@ -131,13 +131,26 @@ pdfkit со шрифтами Onest / Unbounded / JetBrains Mono (отчёты). 
 | `PAYME_TEST` | нет | `1` — тестовая касса checkout.test.paycom.uz |
 | `CLICK_SERVICE_ID`, `CLICK_MERCHANT_ID`, `CLICK_SECRET_KEY` | для Click | Данные сервиса Click (ключ — секрет) |
 
+## Telegram-бот
+
+Бот работает в том же сервисе, что и сайт (переменная `BOT_TOKEN` от @BotFather), через вебхук
+`/telegram/webhook` на публичный адрес сервиса (`RAILWAY_PUBLIC_DOMAIN` или `PUBLIC_URL`).
+
+- Привязка: сайт → Профиль → Telegram-бот → «Подключить» (одноразовая ссылка `t.me/<бот>?start=<код>`, 15 минут).
+- Рейсы сообщением: `05.12 TAS-DXB 6:00 3:02 9:42`, несколько строк сразу, `DH DXB-TAS 4:10`; ответ — итог месяца
+  и «к выплате», кнопка «Отменить». Новый месяц создаётся по последнему сохранённому (должность, оклад, ставка).
+- «Итог месяца», «Мои рейсы» (с удалением), «PDF-отчёт»; PDF расчётного листка — распознаётся и сверяется.
+- Администратору приходят новые регистрации с кнопками «Открыть доступ / Отклонить».
+- Сайт и бот — один аккаунт: журнал рейсов сайта сохраняется в аккаунт сам, рейсы из бота подтягиваются на сайт.
+
 ## Хостинг: Hetzner или Railway
 
 **Hetzner (рекомендуется):** VPS CX22, Ubuntu 24.04, публичный ключ деплоя при создании. Затем секреты
 `SSH_HOST` (IP сервера) и `SSH_USER=root`, A-записи `crewpay.uz` и `www` → IP, Actions → **Server** → `setup`
 (ставит Docker, nginx, HTTPS) и Actions → **CI & Deploy**. База — своя Postgres в Docker с ночными копиями.
 
-**Railway:** New Project → Deploy from GitHub repo (сборка по `Dockerfile`, проверка `/api/health` — `railway.json`)
+**Railway (сейчас здесь):** проект CrewPay — сервисы `CrewPay` (сайт + бот) и `Postgres`; деплой по push в `main`,
+наблюдение — `scripts/railway.sh status|logs|wait`. Создавался так: New Project → Deploy from GitHub repo (сборка по `Dockerfile`, проверка `/api/health` — `railway.json`)
 → + New → Database → PostgreSQL. Переменные сервиса: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `SITE_URL`,
 `ADMIN_EMAIL`, `CAPTCHA_SECRET` (любая длинная случайная строка). Внутренний адрес базы (`*.railway.internal`)
 подключается без TLS. Свой домен: Settings → Networking → Custom Domain; для корневого `crewpay.uz` DNS-провайдер

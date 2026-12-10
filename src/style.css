@@ -4030,3 +4030,18 @@ textarea {
     display: none;
   }
 }
+
+/* Telegram-бот в профиле */
+.ok-tag {
+  margin-left: auto;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.tg-card code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--surface-2);
+}

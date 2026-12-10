@@ -18,6 +18,9 @@ export const users = pgTable('users', {
   status: text('status').notNull().default('pending'),
   /** Когда пользователь принял условия и дал согласие на обработку данных. */
   termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
+  /** Привязанный Telegram (бот CrewPay). */
+  telegramId: bigint('telegram_id', { mode: 'number' }).unique(),
+  telegramUsername: text('telegram_username'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -166,6 +169,15 @@ export const appSettings = pgTable('app_settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Одноразовые коды привязки Telegram: сайт выдаёт ссылку t.me/<бот>?start=<код>, бот её погашает. */
+export const telegramLinks = pgTable('telegram_links', {
+  code: text('code').primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
 /** Идемпотентная миграция: выполняется при каждом запуске сервера. */
 export const MIGRATION = `
 create extension if not exists pgcrypto;
@@ -213,6 +225,14 @@ alter table users add column if not exists pro_source text;
 alter table users add column if not exists status text not null default 'active';
 alter table users alter column status set default 'pending';
 alter table users add column if not exists terms_accepted_at timestamptz;
+alter table users add column if not exists telegram_id bigint;
+alter table users add column if not exists telegram_username text;
+create unique index if not exists users_telegram_id_key on users(telegram_id);
+create table if not exists telegram_links (
+  code text primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  expires_at timestamptz not null
+);
 create table if not exists pro_requests (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,

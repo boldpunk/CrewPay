@@ -13,7 +13,7 @@ import {
   summarizeFlights,
   validRoute,
 } from './calc/flights';
-import { type Account, ApiError, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest } from './api';
+import { type Account, ApiError, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest, type TelegramLink } from './api';
 import type { Category, MonthResult, Regulation, ResolvedPosition } from './calc/types';
 import {
   type AppState,
@@ -36,6 +36,7 @@ import {
   saveProfile,
   saveSalaries,
   saveState,
+  syncFlightsToPeriod as syncPeriodFlights,
   toMonthInput,
 } from './state';
 import { icon, logoMark } from './ui/icons';
@@ -94,6 +95,7 @@ let account: Account | null = null;
 let plan: Plan | null = null;
 let proRequest: ProRequest | null = null;
 let planInfo: PlanInfo | null = null;
+let telegram: TelegramLink | null = null;
 
 const PLAN_KEY = 'crewpay.plan';
 
@@ -1612,13 +1614,7 @@ function routeMemory(): Map<string, FlightForm> {
 
 /** Часы периода берутся из журнала рейсов. */
 function syncFlightsToPeriod(p: PeriodForm) {
-  const t = summarizeFlights(reg, state.month, p.flights);
-  const v = (x: number) => (x ? num(x) : '');
-  p.hours = v(t.hours);
-  p.nightHours = v(t.nightHours);
-  p.holidayHours = v(t.holidayHours);
-  p.nightHolidayHours = v(t.nightHolidayHours);
-  p.deadheadHours = v(t.deadheadHours);
+  syncPeriodFlights(reg, state.month, p);
 }
 
 function monthBounds(ym: string) {
@@ -2006,6 +2002,7 @@ function commitFlights(root: HTMLElement, rerender: boolean) {
   const p = period();
   if (p.flights.length) syncFlightsToPeriod(p);
   persist();
+  cloudSaveSoon();
   if (rerender) renderFlights(root);
   else refreshFlightSummary(root);
 }
@@ -3279,6 +3276,27 @@ function renderProfile(root: HTMLElement) {
           : ''
       }
 
+      ${
+        account && telegram?.bot
+          ? `<div class="card tg-card">
+        <div class="card-head">${icon('plane')}<h2>Telegram-бот</h2>${telegram.linked ? `<span class="pro-tag ok-tag">${icon('check')}подключён</span>` : ''}</div>
+        <p class="muted small">${
+          telegram.linked
+            ? `Подключён${telegram.username ? ` @${esc(telegram.username)}` : ''}. Пишите рейсы прямо в чат — <code>05.12 TAS-DXB 6:00 3:02 9:42</code> — они появятся здесь, а бот ответит, сколько к выплате.`
+            : 'Добавляйте рейсы сообщением, смотрите итог месяца и получайте PDF прямо в Telegram — это тот же аккаунт.'
+        }</p>
+        <div class="row-actions">
+          ${
+            telegram.linked
+              ? `<a class="btn primary" href="https://t.me/${esc(telegram.bot)}" target="_blank" rel="noopener">${icon('arrowUpRight')}Открыть @${esc(telegram.bot)}</a>
+                 <button class="btn ghost" data-action="tg-unlink">Отключить</button>`
+              : `<button class="btn primary" data-action="tg-link">${icon('plane')}Подключить Telegram</button>`
+          }
+        </div>
+      </div>`
+          : ''
+      }
+
       <div class="card">
         <div class="card-head">${icon('wallet')}<h2>Мои оклады</h2></div>
         ${
@@ -3339,6 +3357,34 @@ function renderProfile(root: HTMLElement) {
 
   $('[data-goto=settings]', root)?.addEventListener('click', () => go('settings'));
   bindPasswordChange(root);
+  $('[data-action=tg-link]', root)?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    // Окно открываем сразу (иначе браузер заблокирует всплывающее), адрес подставляем после ответа сервера.
+    const win = window.open('', '_blank');
+    try {
+      const { url } = await api.linkTelegram();
+      if (win) win.location.href = url;
+      else location.href = url;
+      toast('Нажмите «Start» в Telegram');
+    } catch (ex) {
+      win?.close();
+      toast(ex instanceof ApiError ? ex.message : 'Сервер недоступен');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $('[data-action=tg-unlink]', root)?.addEventListener('click', async () => {
+    if (!(await ask('Отключить Telegram-бот от аккаунта?', 'Отключить', true))) return;
+    try {
+      await api.unlinkTelegram();
+      if (telegram) telegram = { ...telegram, linked: false, username: null };
+      renderProfile(root);
+      toast('Telegram отключён');
+    } catch (ex) {
+      toast(ex instanceof ApiError ? ex.message : 'Сервер недоступен');
+    }
+  });
   $('[data-action=logout]', root)?.addEventListener('click', async () => {
     if (!(await ask('Выйти из аккаунта? Данные аккаунта будут удалены с этого устройства (в облаке они сохранятся).', 'Выйти')))
       return;
@@ -3636,6 +3682,81 @@ function applyServerProfile(sp: ServerProfile) {
   persist();
 }
 
+// ---------- синхронизация рейсов (сайт ↔ Telegram-бот) ----------
+
+/** Рейсы, добавленные в боте, появляются здесь: объединяем журнал текущего месяца по id рейса. */
+function mergeServerFlights(months: { month: string; state: unknown }[]): number {
+  if (!reg || !state) return 0;
+  const row = months.find((x) => x.month === state.month);
+  const periods = (row?.state as { periods?: { flights?: FlightForm[] }[] } | undefined)?.periods;
+  if (!periods) return 0;
+  const local = new Set(state.periods.flatMap((p) => p.flights.map((f) => f.id)));
+  let added = 0;
+  periods.forEach((sp, i) => {
+    const target = state.periods[Math.min(i, state.periods.length - 1)];
+    for (const f of sp.flights ?? []) {
+      if (local.has(f.id)) continue;
+      target.flights.push({ ...f });
+      local.add(f.id);
+      added++;
+    }
+  });
+  if (added) {
+    state.periods.forEach((p) => p.flights.length && syncPeriodFlights(reg, state.month, p));
+    persist();
+  }
+  return added;
+}
+
+let cloudTimer = 0;
+/** Журнал рейсов сохраняется в аккаунт сам — бот видит то же, что сайт. */
+function cloudSaveSoon() {
+  if (!account || access !== 'active') return;
+  clearTimeout(cloudTimer);
+  cloudTimer = window.setTimeout(async () => {
+    const month = state.month;
+    const snapshot = structuredClone({ norm: state.norm, periods: state.periods, extras: state.extras, settings: state.settings });
+    try {
+      const r = await api.saveMonth(month, snapshot, state.payslip?.id ?? null);
+      const entry: HistoryEntry = {
+        month,
+        savedAt: new Date().toISOString(),
+        ...r.totals,
+        label: labelFor(snapshot.periods),
+        payslipId: state.payslip?.id ?? null,
+        state: snapshot,
+      };
+      history = [entry, ...history.filter((h) => h.month !== month)].sort((a, b) => b.month.localeCompare(a.month));
+      saveHistory(history);
+    } catch {
+      /* незаполненный расчёт сервер не примет — сохранится, когда данные будут полными */
+    }
+  }, 1500);
+}
+
+/** Вернулись на вкладку (например, из Telegram) — подтягиваем новые рейсы. */
+async function refreshFromCloud() {
+  if (!account || access !== 'active' || document.visibilityState !== 'visible') return;
+  try {
+    const { months } = await api.months();
+    const n = mergeServerFlights(months);
+    if (view === 'profile' && telegram && !telegram.linked) {
+      const me = await api.me();
+      if (me.telegram?.linked) {
+        telegram = me.telegram;
+        renderView();
+        toast('Telegram подключён');
+      }
+    }
+    if (n) {
+      renderView();
+      toast(`Из Telegram: ${n} ${plural(n, 'рейс', 'рейса', 'рейсов')}`);
+    }
+  } catch {
+    /* офлайн */
+  }
+}
+
 async function loadAccount() {
   try {
     const me = await api.me();
@@ -3643,6 +3764,7 @@ async function loadAccount() {
     plan = me.plan;
     proRequest = me.request;
     access = me.access;
+    telegram = me.telegram ?? null;
     rememberPlan();
     if (access !== 'active') {
       forgetAccess();
@@ -3660,6 +3782,7 @@ async function loadAccount() {
     const before = history.slice();
     applyServerProfile(me.profile);
     const { months } = await api.months();
+    mergeServerFlights(months);
     history = months.map((m) => {
       const st = m.state as HistoryEntry['state'];
       return {
@@ -3777,6 +3900,8 @@ async function boot() {
     m.dataset.score = String(score);
     m.querySelector('span')!.textContent = label;
   });
+
+  document.addEventListener('visibilitychange', () => void refreshFromCloud());
 
   // Ссылки на разделы внутри страниц (например, «условия использования» в форме регистрации).
   app.addEventListener('click', (e) => {
