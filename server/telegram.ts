@@ -45,12 +45,14 @@ export interface TelegramOptions {
 
 const BTN = {
   month: '📊 Итог месяца',
-  flights: '✈️ Мои рейсы',
+  flights: '📋 Мои рейсы',
   pdf: '📄 PDF-отчёт',
   help: '❓ Помощь',
 } as const;
 
-const ADD = '✈️ Добавить рейс';
+const ADD = '➕ Добавить рейс';
+/** Подписи прошлых версий: старые клавиатуры остаются в чатах, пока не придёт /start. */
+const OLD_FLIGHTS = '✈️ Мои рейсы';
 
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
@@ -112,7 +114,7 @@ export function createTelegram(o: TelegramOptions) {
   const undo = new Map<string, { userId: string; month: string; ids: string[]; at: number; last?: FlightForm }>();
 
   const linkHint = () =>
-    new InlineKeyboard().url('Открыть CrewPay', `${site}/`);
+    new InlineKeyboard().url('🌐 Открыть сайт CrewPay', `${site}/`);
 
   bot.catch((err) => console.error('telegram:', err.error));
 
@@ -150,7 +152,7 @@ export function createTelegram(o: TelegramOptions) {
 
   const help = () =>
     [
-      ...(app ? [`<b>${ADD}</b> — журнал прямо в Telegram: недавние маршруты одним нажатием, время свайпом, обратный рейс кнопкой.`, ''] : []),
+      ...(app ? [`<b>${ADD}</b> (или кнопка «➕ Рейс» слева от поля ввода) — быстрое добавление: аэропорты Centrum Air, недавние маршруты одним нажатием, время свайпом.`, ''] : []),
       '<b>Или просто напишите рейс:</b>',
       '<code>05.12 TAS-DXB 6:00 3:02 9:42</code>',
       'дата, маршрут, полётное, ночные, рабочее. Можно без даты (будет сегодня) и сразу несколько строк.',
@@ -161,7 +163,7 @@ export function createTelegram(o: TelegramOptions) {
       `${BTN.pdf} — оформленный отчёт`,
       'Пришлите PDF расчётного листка — бот его распознает и сверит.',
       '',
-      'Всё сразу видно и на сайте — это один аккаунт.',
+      'Журнал, расчёт, листки и отчёты целиком — на сайте, это один аккаунт.',
     ].join('\n');
 
   // ---------- старт и привязка ----------
@@ -251,11 +253,11 @@ export function createTelegram(o: TelegramOptions) {
     const reg = await o.regulation();
     const m = await loadMonth(o.db, u.id, month);
     const kb = new InlineKeyboard();
-    if (!m) return { text: `✈️ <b>${monthName(month)}</b>\nРейсов пока нет.`, kb: monthNavFlights(kb, month) };
+    if (!m) return { text: `📋 <b>${monthName(month)}</b>\nРейсов пока нет.`, kb: monthNavFlights(kb, month) };
     const v = viewMonth(reg, month, m.state);
-    if (!v.flights.length) return { text: `✈️ <b>${monthName(month)}</b>\nРейсов пока нет. Напишите, например: <code>05.12 TAS-DXB 6:00 3:02 9:42</code>`, kb: monthNavFlights(kb, month) };
+    if (!v.flights.length) return { text: `📋 <b>${monthName(month)}</b>\nРейсов пока нет. Напишите, например: <code>05.12 TAS-DXB 6:00 3:02 9:42</code>`, kb: monthNavFlights(kb, month) };
     const shown = v.flights.slice(-20);
-    const lines = [`✈️ <b>${monthName(month)}</b> · ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`, ''];
+    const lines = [`📋 <b>${monthName(month)}</b> · ${v.totals.count} ${plural(v.totals.count)} · налёт ${formatDuration(v.totals.flightMin)} · ночь ${formatDuration(v.totals.nightMin)}`, ''];
     if (v.flights.length > shown.length) lines.push(`…и ещё ${v.flights.length - shown.length} раньше (все — на сайте)`);
     shown.forEach((f) => lines.push(flightLine(f)));
     lines.push('', 'Чтобы удалить рейс, нажмите на него ниже.');
@@ -276,7 +278,7 @@ export function createTelegram(o: TelegramOptions) {
     await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
   }
   bot.command('flights', showFlights);
-  bot.hears(BTN.flights, showFlights);
+  bot.hears([BTN.flights, OLD_FLIGHTS], showFlights);
 
   bot.callbackQuery(/^f:(\d{4}-\d{2})$/, async (ctx) => {
     const u = await who(ctx);
@@ -488,7 +490,7 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'help', description: 'Как пользоваться' },
       ]);
       if (app)
-        await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Журнал', web_app: { url: app } } }).catch((e) => console.error('telegram menu:', e));
+        await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: '➕ Рейс', web_app: { url: app } } }).catch((e) => console.error('telegram menu:', e));
       if (webhookUrl) {
         await bot.api.setWebhook(webhookUrl, { secret_token: webhookSecret(o.token), allowed_updates: ['message', 'callback_query'] });
         console.log(`telegram: @${bot.botInfo.username}, вебхук ${webhookUrl}`);
