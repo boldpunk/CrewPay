@@ -1,0 +1,19 @@
+name: Deploy key
+
+# Печатает ПУБЛИЧНУЮ часть ключа деплоя (из секрета SSH_PRIVATE_KEY) — чтобы добавить её на новый сервер.
+# Закрытый ключ не выводится.
+on:
+  workflow_dispatch:
+
+jobs:
+  pubkey:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Public key
+        env:
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > /tmp/k
+          ssh-keygen -y -f /tmp/k | awk '{print $1, $2, "crewpay-deploy"}'
+          rm -f /tmp/k
