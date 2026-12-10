@@ -11,6 +11,8 @@ jobs:
       - name: Records
         run: |
           D=crewpay.uz
+          echo "== делегирование в зоне .uz:"; T=$(dig +short NS uz @1.1.1.1 | head -1); dig +norec NS $D @$T | grep -E 'IN\s+NS' || true
+          echo "== Cloudflare видит: $(dig +short A $D @izabella.ns.cloudflare.com | tr '\n' ' ') / www: $(dig +short CNAME www.$D @izabella.ns.cloudflare.com)"
           NS=$(dig +short NS $D @1.1.1.1 | head -1)
           echo "== NS: $(dig +short NS $D @1.1.1.1 | tr '\n' ' ')  (спрашиваю $NS)"
           for name in $D www.$D mail.$D webmail.$D ftp.$D cpanel.$D webdisk.$D autodiscover.$D autoconfig.$D _dmarc.$D default._domainkey.$D mail._domainkey.$D dkim._domainkey.$D _railway-verify.$D _railway-verify.www.$D; do
