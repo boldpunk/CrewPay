@@ -23,8 +23,8 @@ import {
   verifyPassword,
 } from './auth';
 import { Pow } from './captcha';
-import { type PaymentsConfig, checkoutUrl, enabledProviders, mountPayments } from './payments';
-import { grantPro, setAccess } from './subscription';
+import { type PaymentsConfig, createOrder, enabledProviders, mountPayments } from './payments';
+import { REF_BONUS_DAYS, grantPro, referralOf, setAccess, userByRefCode } from './subscription';
 import { accessOf as accessOfUser, planOf as planOfUser } from './plan';
 import { MAX_PDF, PayslipError, storePayslip } from './payslips';
 import { createLinkCode, unlinkTelegram } from './bot-service';
@@ -57,6 +57,8 @@ export interface AppOptions {
     notifyNewUser: (u: { id: string; email: string; name: string }) => Promise<void>;
     /** Листок загружен на сайте → сверка приходит и в Telegram. */
     notifyPayslip?: (userId: string, parsed: Payslip) => Promise<void>;
+    /** Приглашённый получил доступ → пригласившему сообщение о бонусе. */
+    notifyReferral?: (referrer: { telegramId: number | null; until: Date } | null) => Promise<void>;
   };
 }
 
@@ -225,6 +227,7 @@ export function createApp(opts: AppOptions) {
         captcha: captchaSchema.optional(),
         website: z.string().max(200).optional(),
         accept: z.boolean().optional(),
+        ref: z.string().max(32).optional(),
       })
       .parse(await c.req.json());
     // Скрытое поле: человек его не видит, бот заполняет.
@@ -248,6 +251,7 @@ export function createApp(opts: AppOptions) {
     if (body.password.length > 200) throw new HttpError(400, 'Слишком длинный пароль');
     const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (exists.length) throw new HttpError(409, 'Этот email уже зарегистрирован — войдите');
+    const referrer = body.ref ? await userByRefCode(db, body.ref) : null;
     const [u] = await db
       .insert(users)
       .values({
@@ -257,6 +261,7 @@ export function createApp(opts: AppOptions) {
         // Доступ открывает администратор; пробный Pro начинается с этого момента.
         status: admins.has(email) ? 'active' : 'pending',
         termsAcceptedAt: new Date(),
+        referredBy: referrer?.id ?? null,
       })
       .returning({ id: users.id, email: users.email, name: users.name, proUntil: users.proUntil, proSource: users.proSource, status: users.status });
     await db.insert(profiles).values({ userId: u.id, data: { name: u.name } });
@@ -372,6 +377,15 @@ export function createApp(opts: AppOptions) {
     }),
   );
 
+  // ---------- приглашение коллег ----------
+
+  app.get('/api/referral', async (c) => {
+    const u = requireActive(c);
+    const r = await referralOf(db, u.id);
+    const bot = opts.telegram?.username() ?? null;
+    return c.json({ ...r, bonusDays: REF_BONUS_DAYS, url: `${siteUrl(c)}/?ref=${r.code}`, botUrl: bot ? `https://t.me/${bot}?start=ref_${r.code}` : null });
+  });
+
   // ---------- онлайн-оплата ----------
 
   app.post('/api/pay/checkout', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
@@ -385,12 +399,9 @@ export function createApp(opts: AppOptions) {
       .parse(await c.req.json());
     const price = opts.plan?.price ?? 0;
     if (!price || !enabledProviders(payments).includes(body.provider)) throw new HttpError(400, 'Этот способ оплаты пока недоступен');
-    const [o] = await db
-      .insert(orders)
-      .values({ userId: u.id, months: body.months, amount: price * body.months, provider: body.provider })
-      .returning({ id: orders.id, amount: orders.amount });
-    const url = checkoutUrl(payments, body.provider, o.id, o.amount, `${siteUrl(c)}/?paid=${o.id}`);
-    return c.json({ orderId: o.id, url }, 201);
+    const base = siteUrl(c);
+    const o = await createOrder(db, payments, { userId: u.id, months: body.months, provider: body.provider, price, returnUrl: (id) => `${base}/?paid=${id}` });
+    return c.json(o, 201);
   });
 
   app.get('/api/pay/orders/:id', async (c) => {
@@ -475,6 +486,7 @@ export function createApp(opts: AppOptions) {
     const [u] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.email, email)).limit(1);
     if (!u) throw new HttpError(404, 'Пользователь с таким email не найден');
     const next = { email: u.email, ...(await setAccess(db, u.id, body.status, trialDays)) };
+    void opts.telegram?.notifyReferral?.(next.referrer).catch(() => {});
     console.log(`access: ${admin.email} → ${email}: ${body.status}`);
     return c.json({ email: u.email, access: accessOf(next), plan: planOf(next) });
   });

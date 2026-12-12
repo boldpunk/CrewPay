@@ -29,6 +29,12 @@ export const users = pgTable('users', {
   monthlyOn: boolean('monthly_on').notNull().default(true),
   /** Месяц (YYYY-MM), итог которого уже отправлен. */
   monthlySent: text('monthly_sent'),
+  /** Код приглашения: crewpay.uz/?ref=<код>. */
+  refCode: text('ref_code').unique(),
+  /** Кто пригласил. */
+  referredBy: uuid('referred_by'),
+  /** Бонус за приглашение уже начислен (обоим). */
+  refRewarded: boolean('ref_rewarded').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -240,6 +246,10 @@ alter table users add column if not exists remind_hour integer;
 alter table users add column if not exists remind_sent text;
 alter table users add column if not exists monthly_on boolean not null default true;
 alter table users add column if not exists monthly_sent text;
+alter table users add column if not exists ref_code text;
+create unique index if not exists users_ref_code_key on users(ref_code);
+alter table users add column if not exists referred_by uuid references users(id) on delete set null;
+alter table users add column if not exists ref_rewarded boolean not null default false;
 create table if not exists telegram_links (
   code text primary key,
   user_id uuid not null references users(id) on delete cascade,

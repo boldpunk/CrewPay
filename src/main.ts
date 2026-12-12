@@ -15,7 +15,7 @@ import {
   summarizeFlights,
   validRoute,
 } from './calc/flights';
-import { type Account, ApiError, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest, type TelegramLink } from './api';
+import { type Account, ApiError, type Referral, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest, type TelegramLink } from './api';
 import type { Category, MonthResult, Regulation, ResolvedPosition } from './calc/types';
 import {
   type AppState,
@@ -2962,6 +2962,86 @@ function resetPow() {
 /** Сервер не принимает форму быстрее 3 секунд после выдачи задачи — человек так не успевает, менеджер паролей может. */
 const MIN_FORM_MS = 3300;
 
+/** Код приглашения из ссылки crewpay.uz/?ref=… — запоминаем до регистрации. */
+const REF_KEY = 'crewpay.ref';
+function storedRef(): string | null {
+  try {
+    return localStorage.getItem(REF_KEY);
+  } catch {
+    return null;
+  }
+}
+function captureRef() {
+  const url = new URL(location.href);
+  const ref = url.searchParams.get('ref');
+  if (!ref) return;
+  if (/^[A-Za-z0-9]{4,16}$/.test(ref))
+    try {
+      localStorage.setItem(REF_KEY, ref);
+    } catch {
+      /* хранилище недоступно */
+    }
+  url.searchParams.delete('ref');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+captureRef();
+
+let referral: Referral | null = null;
+
+function inviteCardBody(): string {
+  if (!referral) return '<p class="muted small">Загружаю ссылку…</p>';
+  const r = referral;
+  return `
+    <p class="muted small">Коллега регистрируется по вашей ссылке — после одобрения доступа вам обоим <b>+${r.bonusDays} дней Pro</b>.${
+      r.invited ? ` Пришло по ссылке: ${r.invited}, бонус начислен: ${r.rewarded}.` : ''
+    }</p>
+    <div class="invite-link"><code>${esc(r.url.replace(/^https?:\/\//, ''))}</code></div>
+    <div class="row-actions">
+      <button class="btn primary" data-action="invite-share">${icon('arrowUpRight')}Поделиться</button>
+      <button class="btn ghost" data-action="invite-copy">${icon('copy')}Скопировать</button>
+    </div>`;
+}
+
+function bindInvite(root: HTMLElement) {
+  const card = $('#invite-card', root);
+  if (!card) return;
+  const fill = () => {
+    $('.invite-body', card)!.innerHTML = inviteCardBody();
+    const text = 'CrewPay — налёт и зарплата экипажа по Положению, сверка с расчётным листком. Регистрируйся по ссылке — нам обоим по 2 недели Pro.';
+    $('[data-action=invite-copy]', card)?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(referral!.url);
+        toast('Ссылка скопирована');
+      } catch {
+        toast(referral!.url);
+      }
+    });
+    $('[data-action=invite-share]', card)?.addEventListener('click', async () => {
+      const url = referral!.url;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'CrewPay', text, url });
+        } catch {
+          /* отменено */
+        }
+        return;
+      }
+      const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+      const tg = telegramApp();
+      if (tg?.openLink) tg.openLink(share);
+      else window.open(share, '_blank', 'noopener');
+    });
+  };
+  if (referral) return fill();
+  api
+    .referral()
+    .then((r) => {
+      referral = r;
+      if (card.isConnected) fill();
+    })
+    .catch(() => card.remove());
+}
+
 async function registerWithPow(body: { email: string; password: string; name: string; website: string; accept: boolean }, retry = true): Promise<void> {
   const job = startPow();
   const captcha = await job.promise;
@@ -2969,7 +3049,12 @@ async function registerWithPow(body: { email: string; password: string; name: st
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   powJob = null; // решение одноразовое
   try {
-    await api.register({ ...body, captcha });
+    await api.register({ ...body, captcha, ref: storedRef() ?? undefined });
+    try {
+      localStorage.removeItem(REF_KEY);
+    } catch {
+      /* хранилище недоступно */
+    }
   } catch (e) {
     // Задача устарела (вкладка была открыта долго) — одна попытка с новой.
     if (retry && e instanceof ApiError && e.code === 'captcha' && !body.website) return registerWithPow(body, false);
@@ -3424,6 +3509,7 @@ function renderGate(root: HTMLElement) {
       /* всё равно выходим */
     }
     account = null;
+    referral = null;
     plan = null;
     proRequest = null;
     access = 'guest';
@@ -3842,6 +3928,14 @@ function renderProfile(root: HTMLElement) {
       </div>`
           : ''
       }
+      ${
+        account && serverUp
+          ? `<div class="card invite-card" id="invite-card">
+        <div class="card-head">${icon('sparkle')}<h2>Пригласить коллег</h2></div>
+        <div class="invite-body">${inviteCardBody()}</div>
+      </div>`
+          : ''
+      }
 
       <div class="card">
         <div class="card-head">${icon('wallet')}<h2>Мои оклады</h2></div>
@@ -3903,6 +3997,7 @@ function renderProfile(root: HTMLElement) {
 
   $('[data-goto=settings]', root)?.addEventListener('click', () => go('settings'));
   bindPasswordChange(root);
+  bindInvite(root);
   $('[data-action=tg-link]', root)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
@@ -3940,6 +4035,7 @@ function renderProfile(root: HTMLElement) {
       /* всё равно выходим локально */
     }
     account = null;
+    referral = null;
     plan = null;
     proRequest = null;
     rememberPlan();
@@ -4309,6 +4405,7 @@ async function refreshFromCloud() {
 async function loadAccount() {
   try {
     const me = await api.me();
+    if (account?.id !== me.user.id) referral = null;
     account = me.user;
     plan = me.plan;
     proRequest = me.request;
@@ -4355,6 +4452,7 @@ async function loadAccount() {
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 401)) console.warn(e);
     account = null;
+    referral = null;
     plan = null;
     proRequest = null;
     if (e instanceof ApiError && e.status === 401) {

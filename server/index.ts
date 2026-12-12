@@ -3,7 +3,8 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { Regulation } from '../src/calc/types';
-import { createApp } from './app';
+import { PRO_TERMS, createApp } from './app';
+import type { PaymentsConfig } from './payments';
 import { purgeExpiredSessions } from './auth';
 import { webhookCallback } from 'grammy';
 import { Pow } from './captcha';
@@ -42,6 +43,23 @@ const publicUrl =
   process.env.PUBLIC_URL?.replace(/\/$/, '') ||
   (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
   (process.env.SITE_URL?.startsWith('https://') ? process.env.SITE_URL.replace(/\/$/, '') : '');
+const proPrice = Number(process.env.PRO_PRICE || 29000);
+const payments: PaymentsConfig = {
+  payme:
+    process.env.PAYME_MERCHANT_ID && process.env.PAYME_KEY
+      ? {
+          merchantId: process.env.PAYME_MERCHANT_ID,
+          key: process.env.PAYME_KEY,
+          test: process.env.PAYME_TEST === '1' || process.env.PAYME_TEST === 'true',
+          account: process.env.PAYME_ACCOUNT || 'order_id',
+        }
+      : undefined,
+  click:
+    process.env.CLICK_SERVICE_ID && process.env.CLICK_MERCHANT_ID && process.env.CLICK_SECRET_KEY
+      ? { serviceId: process.env.CLICK_SERVICE_ID, merchantId: process.env.CLICK_MERCHANT_ID, secretKey: process.env.CLICK_SECRET_KEY }
+      : undefined,
+};
+
 const telegram = BOT_TOKEN
   ? createTelegram({
       token: BOT_TOKEN,
@@ -51,8 +69,11 @@ const telegram = BOT_TOKEN
       trialDays,
       siteUrl: process.env.SITE_URL || publicUrl || 'https://crewpay.uz',
       webAppUrl: publicUrl ? `${publicUrl}/?app=tg` : null,
+      pay: { price: proPrice, terms: PRO_TERMS, config: payments },
     })
   : null;
+// Оплата прошла → сообщение в Telegram.
+payments.onPaid = (orderId) => void telegram?.notifyPaid(orderId).catch((e) => console.error('telegram paid:', e));
 
 const app = createApp({
   telegram: telegram ?? undefined,
@@ -62,21 +83,7 @@ const app = createApp({
   secureCookies: process.env.NODE_ENV === 'production',
   // Без CAPTCHA_SECRET ключ создаётся при запуске: после перезапуска старые задачи просто устареют.
   pow: new Pow({ secret: process.env.CAPTCHA_SECRET || undefined }),
-  payments: {
-    payme:
-      process.env.PAYME_MERCHANT_ID && process.env.PAYME_KEY
-        ? {
-            merchantId: process.env.PAYME_MERCHANT_ID,
-            key: process.env.PAYME_KEY,
-            test: process.env.PAYME_TEST === '1' || process.env.PAYME_TEST === 'true',
-            account: process.env.PAYME_ACCOUNT || 'order_id',
-          }
-        : undefined,
-    click:
-      process.env.CLICK_SERVICE_ID && process.env.CLICK_MERCHANT_ID && process.env.CLICK_SECRET_KEY
-        ? { serviceId: process.env.CLICK_SERVICE_ID, merchantId: process.env.CLICK_MERCHANT_ID, secretKey: process.env.CLICK_SECRET_KEY }
-        : undefined,
-  },
+  payments,
   legal: {
     operator: process.env.LEGAL_OPERATOR ?? '',
     inn: process.env.LEGAL_INN ?? '',
@@ -86,7 +93,7 @@ const app = createApp({
   },
   plan: {
     trialDays,
-    price: Number(process.env.PRO_PRICE || 29000),
+    price: proPrice,
     adminEmails,
     contactUrl: process.env.PRO_CONTACT_URL ?? '',
   },

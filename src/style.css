@@ -4683,3 +4683,13 @@ input[data-picker] {
   font-weight: 400;
   color: var(--muted);
 }
+
+.invite-link {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px dashed var(--line);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}

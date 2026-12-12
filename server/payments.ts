@@ -21,6 +21,8 @@ export interface PaymentsConfig {
     account?: string;
   };
   click?: { serviceId: string; merchantId: string; secretKey: string };
+  /** Заказ оплачен (вызывается после фиксации транзакции) — например, сообщить в Telegram. */
+  onPaid?: (orderId: number) => void;
 }
 
 export type Provider = 'payme' | 'click';
@@ -99,6 +101,26 @@ const safeEqual = (a: string, b: string) => {
 };
 
 type PaymeTx = typeof paymeTransactions.$inferSelect;
+
+/** Уведомление после фиксации: получатель сам перепроверяет статус заказа в базе. */
+function paidLater(cfg: PaymentsConfig, orderId: number) {
+  if (!cfg.onPaid) return;
+  const t = setTimeout(() => cfg.onPaid?.(orderId), 2000);
+  t.unref?.();
+}
+
+/** Новый заказ на Pro и ссылка на оплату. */
+export async function createOrder(
+  db: DB,
+  cfg: PaymentsConfig,
+  o: { userId: string; months: number; provider: Provider; price: number; returnUrl: (orderId: number) => string },
+): Promise<{ orderId: number; url: string }> {
+  const [row] = await db
+    .insert(orders)
+    .values({ userId: o.userId, months: o.months, amount: o.price * o.months, provider: o.provider })
+    .returning({ id: orders.id, amount: orders.amount });
+  return { orderId: row.id, url: checkoutUrl(cfg, o.provider, row.id, row.amount, o.returnUrl(row.id)) };
+}
 
 export function mountPayments(app: Hono<any>, db: DB, cfg: PaymentsConfig) {
   // ---------- Payme ----------
@@ -207,6 +229,7 @@ export function mountPayments(app: Hono<any>, db: DB, cfg: PaymentsConfig) {
           const now = Date.now();
           await tx.update(orders).set({ status: 'paid', paidAt: new Date(now) }).where(eq(orders.id, order.id));
           await grantPro(tx, order.userId, order.months, `payme #${order.id}`);
+          paidLater(cfg, order.id);
           await tx.update(paymeTransactions).set({ state: 2, performTime: now }).where(eq(paymeTransactions.id, t.id));
           return { transaction: String(t.id), perform_time: now, state: 2 };
         });
@@ -395,6 +418,7 @@ export function mountPayments(app: Hono<any>, db: DB, cfg: PaymentsConfig) {
         if (order.status !== 'pending') return reply(ClickError.CANCELLED, 'Transaction cancelled');
         await tx.update(orders).set({ status: 'paid', paidAt: new Date() }).where(eq(orders.id, order.id));
         await grantPro(tx, order.userId, order.months, `click #${order.id}`);
+        paidLater(cfg, order.id);
         await tx.update(clickTransactions).set({ state: 'completed' }).where(eq(clickTransactions.id, t.id));
         return reply(ClickError.OK, 'Success', { merchant_confirm_id: t.id });
       });

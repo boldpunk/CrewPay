@@ -33,8 +33,9 @@ import {
 import type { DB } from './db';
 import { PayslipError, storePayslip } from './payslips';
 import { renderReport } from './report';
-import { payslips, profiles, users } from './schema';
-import { setAccess } from './subscription';
+import { orders, payslips, profiles, users } from './schema';
+import { type PaymentsConfig, type Provider, createOrder, enabledProviders } from './payments';
+import { REF_BONUS_DAYS, referralOf, setAccess } from './subscription';
 
 export interface TelegramOptions {
   token: string;
@@ -45,6 +46,8 @@ export interface TelegramOptions {
   siteUrl: string;
   /** Адрес мини-приложения (журнал рейсов в Telegram); null — кнопок мини-приложения нет. */
   webAppUrl?: string | null;
+  /** Оплата Pro из бота (Payme/Click, как на сайте). */
+  pay?: { price: number; terms: readonly number[]; config: PaymentsConfig };
   /** Для тестов: свой адрес Bot API и готовые данные бота. */
   botConfig?: BotConfig<Context>;
 }
@@ -152,8 +155,121 @@ export function createTelegram(o: TelegramOptions) {
 
   async function requirePro(ctx: Context, u: BotUser, what: string): Promise<boolean> {
     if (botAccess(o.admins, u).plan.pro) return true;
-    await ctx.reply(`${what} — в CrewPay Pro. Оформить можно на сайте: Профиль → Подписка.`, { reply_markup: linkHint() });
+    const v = proView(u);
+    await ctx.reply(`${what} — в CrewPay Pro.\n\n${v.text}`, { parse_mode: 'HTML', reply_markup: v.kb });
     return false;
+  }
+
+  // ---------- подписка и оплата ----------
+
+  const providers = (): Provider[] => (o.pay?.price ? enabledProviders(o.pay.config) : []);
+  const PROVIDER: Record<Provider, string> = { payme: 'Payme', click: 'Click' };
+  const ddmmyyyy = (d: Date | string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(d));
+  const sum = (n: number) => new Intl.NumberFormat('ru-RU').format(n).replace(/\u00a0/g, ' ');
+  const termName = (m: number) => (m === 1 ? '1 месяц' : m < 5 ? `${m} месяца` : `${m} месяцев`);
+
+  function proView(u: BotUser) {
+    const plan = botAccess(o.admins, u).plan;
+    const lines = [
+      plan.admin
+        ? '⭐ Вы администратор — Pro без ограничений.'
+        : plan.pro
+          ? `⭐ <b>Pro</b> до ${ddmmyyyy(plan.until!)}${plan.source === 'trial' ? ' (пробный период)' : ''}.`
+          : '⭐ <b>CrewPay Pro</b>: журнал рейсов, сверка листков, PDF-отчёты, бот и мини-приложение.',
+    ];
+    const kb = new InlineKeyboard();
+    const ps = providers();
+    if (!plan.admin && ps.length && o.pay) {
+      lines.push('', `Стоимость — ${sum(o.pay.price)} сум в месяц. Выберите срок${plan.pro ? ' продления' : ''}:`);
+      o.pay.terms.forEach((m, i) => {
+        kb.text(`${termName(m)} · ${sum(o.pay!.price * m)}`, `p:${m}`);
+        if (i % 2 === 1) kb.row();
+      });
+    } else if (!plan.admin) {
+      lines.push('', 'Оформить можно на сайте: Профиль → Подписка.');
+      kb.url('🌐 Открыть подписку', `${site}/`);
+    }
+    return { text: lines.join('\n'), kb };
+  }
+
+  async function showPro(ctx: Context) {
+    const u = await who(ctx);
+    if (!u) return;
+    const v = proView(u);
+    await ctx.reply(v.text, { parse_mode: 'HTML', reply_markup: v.kb });
+  }
+  bot.command(['pro', 'subscribe'], showPro);
+
+  // Срок выбран → способ оплаты (или сразу ссылка, если способ один).
+  bot.callbackQuery(/^p:(\d{1,2})(?::(payme|click))?$/, async (ctx) => {
+    const u = await who(ctx);
+    if (!u || !o.pay) return ctx.answerCallbackQuery();
+    const months = Number(ctx.match[1]);
+    if (!o.pay.terms.includes(months)) return ctx.answerCallbackQuery();
+    const ps = providers();
+    const provider = (ctx.match[2] as Provider | undefined) ?? (ps.length === 1 ? ps[0] : undefined);
+    if (!provider) {
+      await ctx.answerCallbackQuery();
+      const kb = new InlineKeyboard();
+      for (const p of ps) kb.text(PROVIDER[p], `p:${months}:${p}`);
+      return ctx.editMessageText(`Pro на ${termName(months)} — ${sum(o.pay.price * months)} сум. Чем оплатить?`, { reply_markup: kb }).catch(() => {});
+    }
+    if (!ps.includes(provider)) return ctx.answerCallbackQuery({ text: 'Этот способ оплаты недоступен' });
+    const order = await createOrder(o.db, o.pay.config, { userId: u.id, months, provider, price: o.pay.price, returnUrl: (id) => `${site}/?paid=${id}` });
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(
+        `🧾 Заказ №${order.orderId}: Pro на ${termName(months)} — <b>${sum(o.pay.price * months)} сум</b>.\nНажмите кнопку — откроется ${PROVIDER[provider]}. После оплаты Pro включится сам, бот пришлёт подтверждение.`,
+        { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url(`💳 Оплатить в ${PROVIDER[provider]}`, order.url) },
+      )
+      .catch(() => {});
+  });
+
+  /** Оплата прошла (вызывает обработчик Payme/Click после фиксации). */
+  async function notifyPaid(orderId: number) {
+    const [row] = await o.db
+      .select({ status: orders.status, months: orders.months, telegramId: users.telegramId, proUntil: users.proUntil })
+      .from(orders)
+      .innerJoin(users, eq(users.id, orders.userId))
+      .where(eq(orders.id, orderId))
+      .limit(1);
+    if (!row || row.status !== 'paid' || !row.telegramId) return;
+    await bot.api.sendMessage(
+      row.telegramId,
+      `✅ Оплата получена — заказ №${orderId}. Pro продлён на ${termName(row.months)}${row.proUntil ? `, до ${ddmmyyyy(row.proUntil)}` : ''}. Спасибо!`,
+      { reply_markup: mainKeyboard },
+    );
+  }
+
+  // ---------- приглашение коллег ----------
+
+  async function inviteText(u: BotUser) {
+    const r = await referralOf(o.db, u.id);
+    const url = `${site}/?ref=${r.code}`;
+    const text = [
+      '🤝 <b>Пригласите коллег</b>',
+      '',
+      `Коллега регистрируется по вашей ссылке — после одобрения доступа вам обоим <b>+${REF_BONUS_DAYS} дней Pro</b>.`,
+      '',
+      `Ваша ссылка: ${url}`,
+      r.invited ? `\nПришло по ссылке: ${r.invited}, бонус начислен: ${r.rewarded}.` : '',
+    ].join('\n');
+    const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('CrewPay — налёт и зарплата экипажа по Положению: считает до тийина и сверяет с листком. Регистрируйся по ссылке — нам обоим по 2 недели Pro.')}`;
+    return { text, kb: new InlineKeyboard().url('📤 Отправить коллеге', share) };
+  }
+  bot.command(['invite', 'ref'], async (ctx) => {
+    const u = await who(ctx);
+    if (!u) return;
+    const v = await inviteText(u);
+    await ctx.reply(v.text, { parse_mode: 'HTML', reply_markup: v.kb, link_preview_options: { is_disabled: true } });
+  });
+
+  /** Приглашённый получил доступ → пригласившему сообщение о бонусе. */
+  async function notifyReferral(referrer: { telegramId: number | null; until: Date } | null) {
+    if (!referrer?.telegramId) return;
+    await bot.api
+      .sendMessage(referrer.telegramId, `🎁 Коллега по вашему приглашению получил доступ — вам +${REF_BONUS_DAYS} дней Pro, до ${ddmmyyyy(referrer.until)}.`)
+      .catch(() => {});
   }
 
   const help = () =>
@@ -169,6 +285,7 @@ export function createTelegram(o: TelegramOptions) {
       `${BTN.pdf} — оформленный отчёт`,
       'Пришлите PDF расчётного листка — бот его распознает и сверит.',
       '/settings — напоминание о рейсе вечером и итог месяца 1-го числа.',
+      `/pro — подписка и оплата (Payme, Click) · /invite — пригласить коллег, +${REF_BONUS_DAYS} дней Pro обоим.`,
       '',
       'Журнал, расчёт, листки и отчёты целиком — на сайте, это один аккаунт.',
     ].join('\n');
@@ -177,6 +294,13 @@ export function createTelegram(o: TelegramOptions) {
 
   bot.command('start', async (ctx) => {
     const code = ctx.match?.trim();
+    const ref = /^ref_([A-Za-z0-9]{4,16})$/.exec(code ?? '');
+    if (ref && ctx.from && !(await userByTelegram(o.db, ctx.from.id)))
+      return ctx.reply(
+        `Привет! Коллега пригласил вас в <b>CrewPay</b> — налёт и оплата экипажа по Положению, сверка с расчётным листком.\n\nЗарегистрируйтесь по ссылке — после одобрения доступа вам обоим +${REF_BONUS_DAYS} дней Pro. Потом подключите этот бот в профиле.`,
+        { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url('📝 Зарегистрироваться', `${site}/?ref=${ref[1]}`) },
+      );
+    if (ref) return ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard });
     if (code && ctx.from) {
       const u = await redeemLinkCode(o.db, code, { id: ctx.from.id, username: ctx.from.username });
       if (!u) return ctx.reply('Ссылка устарела или уже использована. Получите новую на сайте: Профиль → Telegram-бот.', { reply_markup: linkHint() });
@@ -516,7 +640,8 @@ export function createTelegram(o: TelegramOptions) {
     const [, userId, status] = ctx.match;
     const [target] = await o.db.select({ email: users.email, telegramId: users.telegramId }).from(users).where(eq(users.id, userId)).limit(1);
     if (!target) return ctx.answerCallbackQuery({ text: 'Пользователь не найден' });
-    await setAccess(o.db, userId, status as 'active' | 'blocked', o.trialDays);
+    const res = await setAccess(o.db, userId, status as 'active' | 'blocked', o.trialDays);
+    await notifyReferral(res.referrer);
     await ctx.answerCallbackQuery({ text: status === 'active' ? 'Доступ открыт' : 'Отклонено' });
     await ctx
       .editMessageText(`${status === 'active' ? '✅ Доступ открыт' : '❌ Отклонено'}: ${esc(target.email)}`, { parse_mode: 'HTML' })
@@ -609,6 +734,8 @@ export function createTelegram(o: TelegramOptions) {
     bot,
     notifyNewUser,
     notifyPayslip,
+    notifyPaid,
+    notifyReferral,
     tick,
     stop: () => timer && clearInterval(timer),
     verifyInitData: (initData: string) => verifyInitData(o.token, initData),
@@ -628,6 +755,8 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'flights', description: 'Мои рейсы' },
         { command: 'pdf', description: 'PDF-отчёт' },
         { command: 'settings', description: 'Уведомления' },
+        { command: 'pro', description: 'Подписка Pro' },
+        { command: 'invite', description: 'Пригласить коллег' },
         { command: 'help', description: 'Как пользоваться' },
       ]);
       if (app)

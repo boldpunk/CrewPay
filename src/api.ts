@@ -174,7 +174,8 @@ export const api = {
   unlinkTelegram: () => req<{ ok: true }>('api/telegram', { method: 'DELETE' }),
   regulation: () => req<unknown>('api/regulation', { cache: 'no-store' }),
   challenge: () => req<PowChallenge>('api/auth/challenge', { cache: 'no-store' }),
-  register: (body: { email: string; password: string; name: string; captcha: PowSolution; website: string; accept: boolean }) =>
+  referral: () => req<Referral>('api/referral', { cache: 'no-store' }),
+  register: (body: { email: string; password: string; name: string; captcha: PowSolution; website: string; accept: boolean; ref?: string }) =>
     req<{ user: Account; plan: Plan }>('api/auth/register', { method: 'POST', json: body }),
   login: (email: string, password: string) => req<{ user: Account }>('api/auth/login', { method: 'POST', json: { email, password } }),
   logout: () => req<{ ok: true }>('api/auth/logout', { method: 'POST' }),
@@ -211,3 +212,12 @@ export const api = {
     req<{ email: string; password: string }>('api/admin/password-reset', { method: 'POST', json: { email } }),
   adminReject: (id: string) => req<{ ok: true }>(`api/admin/requests/${id}/reject`, { method: 'POST' }),
 };
+
+export interface Referral {
+  code: string;
+  url: string;
+  botUrl: string | null;
+  invited: number;
+  rewarded: number;
+  bonusDays: number;
+}

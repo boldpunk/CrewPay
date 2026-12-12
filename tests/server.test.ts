@@ -747,6 +747,7 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       admins: new Set(['admin@example.com']),
       trialDays: 7,
       siteUrl: 'https://crewpay.test',
+      pay: { price: 29000, terms: [1, 3, 6, 12], config: { payme: { merchantId: 'merchant-1', key: 'k', test: true } } },
       botConfig: {
         client: { apiRoot: `http://127.0.0.1:${port}` },
         botInfo: { id: 1, is_bot: true, first_name: 'CrewPay', username: 'crewpay_test_bot' } as any,
@@ -858,6 +859,31 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       await click(701, 'n:m:off');
       expect((await pool.query(`select monthly_on from users where id = $1`, [userId])).rows[0].monthly_on).toBe(false);
 
+      // Подписка: срок → ссылка Payme (способ один) → оплата → подтверждение в чате.
+      await text(701, '/pro');
+      expect(lastText()).toContain('29 000 сум в месяц');
+      await click(701, 'p:3');
+      const payMsg = [...sent].reverse().find((x) => x.method === 'editMessageText')!;
+      expect(payMsg.body.text).toContain('Pro на 3 месяца — <b>87 000 сум</b>');
+      const payUrl = payMsg.body.reply_markup.inline_keyboard[0][0].url as string;
+      expect(payUrl).toMatch(/^https:\/\/checkout\.test\.paycom\.uz\//);
+      const [order] = (await pool.query(`select id, amount, months from orders where user_id = $1 order by id desc limit 1`, [userId])).rows;
+      expect([Number(order.amount), order.months]).toEqual([87000, 3]);
+      expect(Buffer.from(payUrl.split('/').pop()!, 'base64').toString()).toContain(`ac.order_id=${order.id};a=8700000`);
+      await tg.notifyPaid(order.id); // ещё не оплачен — молчим
+      expect(lastText()).not.toContain('Оплата получена');
+      await pool.query(`update orders set status = 'paid' where id = $1`, [order.id]);
+      await tg.notifyPaid(order.id);
+      expect(lastText()).toContain(`Оплата получена — заказ №${order.id}`);
+
+      // Приглашение: ссылка; незнакомец по ссылке t.me/…?start=ref_… получает кнопку регистрации.
+      await text(701, '/invite');
+      expect(lastText()).toContain('+14 дней Pro');
+      const code = /\?ref=(\w+)/.exec(lastText())![1];
+      await text(555, `/start ref_${code}`);
+      const welcome = [...sent].reverse().find((x) => x.method === 'sendMessage' && x.body.chat_id === 555)!;
+      expect(welcome.body.reply_markup.inline_keyboard[0][0].url).toBe(`https://crewpay.test/?ref=${code}`);
+
       // Администратор с подключённым Telegram решает заявку кнопкой.
       const [{ id: adminId }] = (await pool.query(`select id from users where email = 'admin@example.com'`)).rows;
       await redeemLinkCode(db, await createLinkCode(db, adminId), { id: 900 });
@@ -897,5 +923,40 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     expect(auto.status).toBe(200);
     cookie = auto.headers.get('set-cookie')!.split(';')[0];
     expect((await (await call('/api/me')).json()).user.email).toBe('miniapp@example.com');
+  });
+
+  it('приглашение коллег: ссылка, регистрация по коду, бонус обоим при открытии доступа — один раз', async () => {
+    cookie = '';
+    const inv = await register({ email: 'inviter@example.com', password: 'password1' });
+    cookie = inv.headers.get('set-cookie')!.split(';')[0];
+    const r1 = await (await call('/api/referral')).json();
+    expect(r1).toMatchObject({ invited: 0, rewarded: 0, bonusDays: 14, botUrl: `https://t.me/crewpay_test_bot?start=ref_${r1.code}` });
+    expect(r1.url).toBe(`https://crewpay.test/?ref=${r1.code}`);
+    expect((await (await call('/api/referral')).json()).code).toBe(r1.code); // код постоянный
+    const before = (await pool.query(`select pro_until from users where email = 'inviter@example.com'`)).rows[0].pro_until as Date;
+
+    cookie = '';
+    await register({ email: 'colleague@example.com', password: 'password1', ref: r1.code }, { pending: true });
+    await register({ email: 'stranger@example.com', password: 'password1', ref: 'nosuchcode' }, { pending: true });
+    expect((await pool.query(`select referred_by from users where email = 'stranger@example.com'`)).rows[0].referred_by).toBeNull();
+
+    const adm = await call('/api/auth/login', { method: 'POST', json: { email: 'admin@example.com', password: 'password1' } });
+    cookie = adm.headers.get('set-cookie')!.split(';')[0];
+    expect((await call('/api/admin/access', { method: 'POST', json: { email: 'colleague@example.com', status: 'active' } })).status).toBe(200);
+    const col = (await pool.query(`select pro_until, pro_source, ref_rewarded from users where email = 'colleague@example.com'`)).rows[0];
+    expect(col.ref_rewarded).toBe(true);
+    expect(col.pro_source).toBe('trial');
+    // 7 дней пробного + 14 за приглашение.
+    expect(Math.round((col.pro_until.getTime() - Date.now()) / 864e5)).toBe(21);
+    const after = (await pool.query(`select pro_until from users where email = 'inviter@example.com'`)).rows[0].pro_until as Date;
+    expect(Math.round((after.getTime() - before.getTime()) / 864e5)).toBe(14);
+
+    // Повторное открытие доступа бонус не дублирует.
+    await call('/api/admin/access', { method: 'POST', json: { email: 'colleague@example.com', status: 'blocked' } });
+    await call('/api/admin/access', { method: 'POST', json: { email: 'colleague@example.com', status: 'active' } });
+    expect(((await pool.query(`select pro_until from users where email = 'inviter@example.com'`)).rows[0].pro_until as Date).getTime()).toBe(after.getTime());
+
+    cookie = inv.headers.get('set-cookie')!.split(';')[0];
+    expect(await (await call('/api/referral')).json()).toMatchObject({ invited: 1, rewarded: 1 });
   });
 });
