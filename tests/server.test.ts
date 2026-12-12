@@ -819,6 +819,45 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       expect(lastText()).toContain('К выплате');
       expect(lastText()).toContain('Справочный расчёт');
 
+      // Уведомления: включаем напоминание в 21:00.
+      await text(701, '/settings');
+      expect(lastText()).toContain('Напоминание о рейсе: <b>выключено</b>');
+      await click(701, 'n:r:21');
+      expect(lastText()).toContain('в 21:00');
+      expect((await pool.query(`select remind_hour from users where id = $1`, [userId])).rows[0].remind_hour).toBe(21);
+
+      // Вчера прилетели в DXB → вечером бот предлагает обратный DXB-TAS одной кнопкой.
+      const dmOf = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+      const ago = (n: number) => today(new Date(Date.now() - n * 864e5));
+      await text(701, `${dmOf(ago(3))} DXB-TAS 3:04 0:30 5:10`);
+      await text(701, `${dmOf(ago(1))} TAS-DXB 6:00 3:02 9:42`);
+      const evening = new Date(`${d}T16:10:00Z`); // 21:10 по Ташкенту
+      const before = sent.length;
+      expect(await tg.tick(evening)).toBe(1);
+      const remind = sent.slice(before).find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;
+      expect(remind.body.text).toContain('Летали сегодня');
+      const qBtn = remind.body.reply_markup.inline_keyboard[0][0];
+      expect(qBtn.text).toBe('➕ DXB-TAS · 3:04');
+      expect(await tg.tick(evening)).toBe(0); // уже напомнили сегодня
+      await click(701, qBtn.callback_data);
+      expect(lastText()).toContain('DXB-TAS · 3:04 · ночь 0:30');
+      expect((await loadMonth(db, userId, currentMonth()))!.state.periods[0].flights!.some((f) => f.date === d && f.route === 'DXB-TAS')).toBe(true);
+      // Рейс за сегодня есть — завтра в это же время напомнит, а сегодня повторно нет; сбросим отметку и проверим молчание.
+      await pool.query(`update users set remind_sent = null where id = $1`, [userId]);
+      expect(await tg.tick(evening)).toBe(0);
+
+      // 1-го числа в 11:00 — итог прошлого месяца, один раз.
+      const next1 = `${shiftMonth(currentMonth(), 1)}-01`;
+      const morning = new Date(`${next1}T06:00:00Z`);
+      const b2 = sent.length;
+      expect(await tg.tick(morning)).toBe(1);
+      const monthly = sent.slice(b2).find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;
+      expect(monthly.body.text).toContain('Итог за');
+      expect(monthly.body.text).toContain('пришлите PDF');
+      expect(await tg.tick(morning)).toBe(0);
+      await click(701, 'n:m:off');
+      expect((await pool.query(`select monthly_on from users where id = $1`, [userId])).rows[0].monthly_on).toBe(false);
+
       // Администратор с подключённым Telegram решает заявку кнопкой.
       const [{ id: adminId }] = (await pool.query(`select id from users where email = 'admin@example.com'`)).rows;
       await redeemLinkCode(db, await createLinkCode(db, adminId), { id: 900 });

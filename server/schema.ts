@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, customType, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, customType, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => 'bytea',
@@ -21,6 +21,14 @@ export const users = pgTable('users', {
   /** Привязанный Telegram (бот CrewPay). */
   telegramId: bigint('telegram_id', { mode: 'number' }).unique(),
   telegramUsername: text('telegram_username'),
+  /** Напоминание «добавьте рейс» в этот час по Ташкенту; null — выключено. */
+  remindHour: integer('remind_hour'),
+  /** Дата (YYYY-MM-DD), за которую напоминание уже отправлено. */
+  remindSent: text('remind_sent'),
+  /** Итог прошлого месяца 1-го числа. */
+  monthlyOn: boolean('monthly_on').notNull().default(true),
+  /** Месяц (YYYY-MM), итог которого уже отправлен. */
+  monthlySent: text('monthly_sent'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -228,6 +236,10 @@ alter table users add column if not exists terms_accepted_at timestamptz;
 alter table users add column if not exists telegram_id bigint;
 alter table users add column if not exists telegram_username text;
 create unique index if not exists users_telegram_id_key on users(telegram_id);
+alter table users add column if not exists remind_hour integer;
+alter table users add column if not exists remind_sent text;
+alter table users add column if not exists monthly_on boolean not null default true;
+alter table users add column if not exists monthly_sent text;
 create table if not exists telegram_links (
   code text primary key,
   user_id uuid not null references users(id) on delete cascade,

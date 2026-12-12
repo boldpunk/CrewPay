@@ -55,6 +55,8 @@ export interface AppOptions {
     /** Проверка initData мини-приложения → пользователь Telegram. */
     verifyInitData?: (initData: string) => { id: number; username?: string } | null;
     notifyNewUser: (u: { id: string; email: string; name: string }) => Promise<void>;
+    /** Листок загружен на сайте → сверка приходит и в Telegram. */
+    notifyPayslip?: (userId: string, parsed: Payslip) => Promise<void>;
   };
 }
 
@@ -568,6 +570,7 @@ export function createApp(opts: AppOptions) {
       throw e;
     }
     const { parsed, imported } = row;
+    void opts.telegram?.notifyPayslip?.(u.id, parsed).catch(() => {});
     return c.json({ id: row.id, filename: file.name, createdAt: row.createdAt, parsed, imported }, 201);
   });
 

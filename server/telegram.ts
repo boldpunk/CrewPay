@@ -7,21 +7,27 @@ import { findPosition } from '../src/calc/engine';
 import { type FlightForm, formatDuration, parseDuration } from '../src/calc/flights';
 import { money, moneyRounded } from '../src/calc/format';
 import { type Payslip, reconcile } from '../src/calc/payslip';
+import { nextLikely } from '../src/calc/suggest';
 import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
 import { type AppState, sanitize, toMonthInput } from '../src/state';
 import {
   type BotUser,
   addFlightsFromText,
   botAccess,
+  claimMonthly,
+  claimReminders,
   currentMonth,
   loadMonth,
   monthName,
   redeemLinkCode,
   removeFlights,
   routeMemory,
+  setNotify,
   shiftMonth,
+  today,
   unlinkTelegram,
   userByTelegram,
+  userFlights,
   viewMonth,
 } from './bot-service';
 import type { DB } from './db';
@@ -162,6 +168,7 @@ export function createTelegram(o: TelegramOptions) {
       `${BTN.flights} — журнал за месяц, удаление`,
       `${BTN.pdf} — оформленный отчёт`,
       'Пришлите PDF расчётного листка — бот его распознает и сверит.',
+      '/settings — напоминание о рейсе вечером и итог месяца 1-го числа.',
       '',
       'Журнал, расчёт, листки и отчёты целиком — на сайте, это один аккаунт.',
     ].join('\n');
@@ -357,6 +364,28 @@ export function createTelegram(o: TelegramOptions) {
 
   // ---------- расчётный листок ----------
 
+  /** Распознанный листок и сверка с сохранённым расчётом месяца: что не сошлось и на сколько. */
+  async function payslipText(userId: string, parsed: Payslip, from: 'bot' | 'site' = 'bot'): Promise<string> {
+    const reg = await o.regulation();
+    const month = parsed.month!;
+    const lines = [`🧾 Листок за <b>${monthName(month)}</b> ${from === 'site' ? 'загружен на сайте' : 'распознан'}.`];
+    if (parsed.gross) lines.push(`Начислено: ${money(parsed.gross)}`);
+    if (parsed.net) lines.push(`К выплате по листку: <b>${money(parsed.net)} сум</b>`);
+    const m = await loadMonth(o.db, userId, month);
+    if (m) {
+      const state = sanitize(reg, { ...m.state, month } as Partial<AppState>);
+      const rows = reconcile(reg, m.state.settings as Settings, parsed, toMonthInput(state));
+      const bad = rows.filter((x) => !x.ok);
+      lines.push('', bad.length ? `⚠️ Расхождений с расчётом: ${bad.length}` : `✅ Все ${rows.length} строк совпадают с расчётом`);
+      for (const x of bad.slice(0, 8)) {
+        const diff = x.slip - x.calc;
+        lines.push(`• ${esc(x.label)}: листок ${money(x.slip)}, расчёт ${money(x.calc)} (${diff > 0 ? '+' : '−'}${money(Math.abs(diff))})`);
+      }
+      if (bad.length) lines.push('', 'Проверьте налёт и ночные за месяц; подробная сверка — на сайте, вкладка «Расчёт».');
+    } else lines.push('', 'Расчёта за этот месяц ещё нет — откройте сайт, листок уже там: месяц заполнится из него.');
+    return lines.join('\n');
+  }
+
   bot.on('message:document', async (ctx) => {
     const u = await who(ctx);
     if (!u) return;
@@ -371,23 +400,113 @@ export function createTelegram(o: TelegramOptions) {
     const reg = await o.regulation();
     try {
       const r = await storePayslip(o.db, reg, u.id, doc.file_name ?? 'payslip.pdf', new Uint8Array(await res.arrayBuffer()));
-      const month = r.parsed.month!;
-      const lines = [`🧾 Листок за <b>${monthName(month)}</b> распознан.`];
-      if (r.parsed.gross) lines.push(`Начислено: ${money(r.parsed.gross)}`);
-      if (r.parsed.net) lines.push(`К выплате по листку: <b>${money(r.parsed.net)} сум</b>`);
-      const m = await loadMonth(o.db, u.id, month);
-      if (m) {
-        const state = sanitize(reg, { ...m.state, month } as Partial<AppState>);
-        const rows = reconcile(reg, m.state.settings as Settings, r.parsed, toMonthInput(state));
-        const bad = rows.filter((x) => !x.ok);
-        lines.push('', bad.length ? `⚠️ Расхождений со сохранённым расчётом: ${bad.length}` : `✅ Все ${rows.length} строк совпадают с расчётом`);
-        for (const x of bad.slice(0, 8)) lines.push(`• ${esc(x.label)}: листок ${money(x.slip)}, расчёт ${money(x.calc)}`);
-      } else lines.push('', 'Расчёта за этот месяц ещё нет — откройте сайт, листок уже там: месяц заполнится из него.');
-      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
+      await ctx.reply(await payslipText(u.id, r.parsed), { parse_mode: 'HTML' });
     } catch (e) {
       await ctx.reply(e instanceof PayslipError ? e.message : 'Не удалось обработать листок.');
     }
   });
+
+  // ---------- уведомления ----------
+
+  const REMIND_HOURS = [19, 20, 21, 22, 23];
+  function settingsView(u: { remindHour: number | null; monthlyOn: boolean }) {
+    const text = [
+      '🔔 <b>Уведомления</b>',
+      '',
+      `Напоминание о рейсе: <b>${u.remindHour == null ? 'выключено' : `в ${u.remindHour}:00`}</b>`,
+      'Бот спросит, летали ли вы сегодня, и предложит вероятный рейс одной кнопкой. Если рейс за сегодня уже есть — промолчит.',
+      '',
+      `Итог месяца 1-го числа: <b>${u.monthlyOn ? 'включён' : 'выключен'}</b>`,
+      'Сколько начислено за прошлый месяц и напоминание прислать листок для сверки.',
+    ].join('\n');
+    const kb = new InlineKeyboard();
+    kb.text(u.remindHour == null ? '• выкл' : 'выкл', 'n:r:off');
+    for (const h of REMIND_HOURS) kb.text(`${u.remindHour === h ? '• ' : ''}${h}:00`, `n:r:${h}`);
+    kb.row().text(u.monthlyOn ? '📊 Итог месяца: выключить' : '📊 Итог месяца: включить', `n:m:${u.monthlyOn ? 'off' : 'on'}`);
+    return { text, kb };
+  }
+
+  async function showSettings(ctx: Context) {
+    const u = await who(ctx);
+    if (!u) return;
+    const v = settingsView(u);
+    await ctx.reply(v.text, { parse_mode: 'HTML', reply_markup: v.kb });
+  }
+  bot.command(['settings', 'notify'], showSettings);
+
+  bot.callbackQuery(/^n:(r|m):(off|on|\d{1,2})$/, async (ctx) => {
+    const u = await who(ctx);
+    if (!u) return ctx.answerCallbackQuery();
+    const [, what, val] = ctx.match;
+    if (what === 'r') {
+      const h = val === 'off' ? null : Number(val);
+      if (h != null && !REMIND_HOURS.includes(h)) return ctx.answerCallbackQuery();
+      await setNotify(o.db, u.id, { remindHour: h });
+      u.remindHour = h;
+    } else {
+      await setNotify(o.db, u.id, { monthlyOn: val === 'on' });
+      u.monthlyOn = val === 'on';
+    }
+    await ctx.answerCallbackQuery({ text: 'Сохранено' });
+    const v = settingsView(u);
+    await ctx.editMessageText(v.text, { parse_mode: 'HTML', reply_markup: v.kb }).catch(() => {});
+  });
+
+  // Вероятный рейс из напоминания: маршрут и дата в кнопке, время — из прошлого такого же рейса.
+  bot.callbackQuery(/^q:([A-Z]{3}(?:-[A-Z]{3})+):(\d{4}-\d{2}-\d{2})$/, async (ctx) => {
+    const u = await who(ctx);
+    if (!u) return ctx.answerCallbackQuery();
+    const [, route, date] = ctx.match;
+    const known = (await routeMemory(o.db, u.id)).get(route);
+    if (!known) return ctx.answerCallbackQuery({ text: 'Время этого маршрута не найдено — добавьте рейс вручную' });
+    await ctx.answerCallbackQuery({ text: `Добавляю ${route}` });
+    await ctx.editMessageReplyMarkup().catch(() => {});
+    const line = `${dm(date)} ${route} ${known.block} ${known.night || '0:00'} ${known.duty || ''} ${known.dh ? 'DH' : ''}`.trim();
+    await replyAdded(ctx, u, await addFlightsFromText(o.db, await o.regulation(), u.id, line));
+  });
+  bot.callbackQuery('q:none', async (ctx) => {
+    await ctx.answerCallbackQuery({ text: 'Хорошо, до завтра' });
+    await ctx.deleteMessage().catch(() => {});
+  });
+
+  /** Напоминание: летали сегодня? Если рейс за сегодня уже есть — молчим. */
+  async function sendReminder(u: BotUser, now: Date) {
+    const day = today(now);
+    const flights = await userFlights(o.db, u.id);
+    if (flights.some((f) => f.date === day)) return false;
+    const s = nextLikely(flights, day);
+    const kb = new InlineKeyboard();
+    if (s) kb.text(`➕ ${s.flight.dh ? 'DH ' : ''}${s.flight.route} · ${s.flight.block}`, `q:${s.flight.route.toUpperCase()}:${day}`).row();
+    if (app) kb.webApp(ADD, app).row();
+    kb.text('Сегодня не летал', 'q:none');
+    await bot.api.sendMessage(u.telegramId!, s ? `✈️ Летали сегодня? Похоже на <b>${esc(s.flight.route)}</b> — добавьте одним нажатием.` : '✈️ Летали сегодня? Добавьте рейс — это 10 секунд.', {
+      parse_mode: 'HTML',
+      reply_markup: kb,
+    });
+    return true;
+  }
+
+  async function sendMonthly(u: BotUser & { month: string }) {
+    const m = await loadMonth(o.db, u.id, u.month);
+    if (!m) return false;
+    const text = await monthText(u, u.month);
+    await bot.api.sendMessage(u.telegramId!, `🗓 <b>Итог за ${monthName(u.month)}</b>\n\n${text}\n\n🧾 Придёт расчётный листок — пришлите PDF сюда, сверю построчно.`, { parse_mode: 'HTML' });
+    return true;
+  }
+
+  /** Раз в несколько минут: напоминания и итоги месяца. Возвращает число отправленных сообщений. */
+  async function tick(now = new Date()): Promise<number> {
+    let sent = 0;
+    for (const u of await claimReminders(o.db, now)) {
+      if (botAccess(o.admins, u).access !== 'active') continue;
+      sent += Number(await sendReminder(u, now).catch((e) => (console.error('telegram remind:', e), false)));
+    }
+    for (const u of await claimMonthly(o.db, now)) {
+      if (botAccess(o.admins, u).access !== 'active') continue;
+      sent += Number(await sendMonthly(u).catch((e) => (console.error('telegram monthly:', e), false)));
+    }
+    return sent;
+  }
 
   // ---------- администратор ----------
 
@@ -477,9 +596,21 @@ export function createTelegram(o: TelegramOptions) {
     for (const [k, v] of undo) if (Date.now() - v.at > 3600_000) undo.delete(k);
   });
 
+  /** Листок загружен на сайте → сверка в Telegram (если подключён). */
+  async function notifyPayslip(userId: string, parsed: Payslip) {
+    const [u] = await o.db.select({ telegramId: users.telegramId }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!u?.telegramId || !parsed.month) return;
+    await bot.api.sendMessage(u.telegramId, await payslipText(userId, parsed, 'site'), { parse_mode: 'HTML' }).catch((e) => console.error('telegram payslip:', e));
+  }
+
+  let timer: ReturnType<typeof setInterval> | null = null;
+
   return {
     bot,
     notifyNewUser,
+    notifyPayslip,
+    tick,
+    stop: () => timer && clearInterval(timer),
     verifyInitData: (initData: string) => verifyInitData(o.token, initData),
     /** Имя бота для ссылок t.me/<имя>; известно после init(). */
     // До успешного init() (или если Telegram недоступен) grammY бросает исключение — сайт от этого падать не должен.
@@ -496,6 +627,7 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'month', description: 'Итог месяца' },
         { command: 'flights', description: 'Мои рейсы' },
         { command: 'pdf', description: 'PDF-отчёт' },
+        { command: 'settings', description: 'Уведомления' },
         { command: 'help', description: 'Как пользоваться' },
       ]);
       if (app)
@@ -508,6 +640,9 @@ export function createTelegram(o: TelegramOptions) {
         bot.start({ allowed_updates: ['message', 'callback_query'] }).catch((e) => console.error('telegram polling:', e));
         console.log(`telegram: @${bot.botInfo.username}, long polling`);
       }
+      // Напоминания и итоги месяца: проверка каждые 5 минут.
+      timer ??= setInterval(() => void tick().catch((e) => console.error('telegram tick:', e)), 5 * 60_000);
+      timer.unref?.();
     },
   };
 }

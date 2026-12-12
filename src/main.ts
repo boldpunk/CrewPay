@@ -2,6 +2,7 @@ import './style.css';
 import { availableAircraft, calculateMonth, findPosition, positionsFor, statusesFor } from './calc/engine';
 import { coef, hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
 import { monthOutlook } from './calc/outlook';
+import { homeBase as homeBaseOf, nextLikely } from './calc/suggest';
 import { formatDate, paymentSchedule, workingDays } from './calc/paydates';
 import { type ReconRow, reconcile } from './calc/payslip';
 import {
@@ -2244,12 +2245,7 @@ function addFlightsUndoable(root: HTMLElement, items: Omit<FlightForm, 'id'>[], 
 
 /** Домашний аэропорт — откуда чаще всего вылетаем. */
 function homeBase(): string {
-  const n = new Map<string, number>();
-  for (const f of allFlights()) {
-    const r = normalizeRoute(f.route);
-    if (validRoute(r)) n.set(r.split('-')[0], (n.get(r.split('-')[0]) ?? 0) + 1);
-  }
-  return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'TAS';
+  return homeBaseOf(allFlights());
 }
 
 /** Пары «туда-обратно», которые уже летали в обе стороны; первым — вылет из базы. */
@@ -2273,25 +2269,11 @@ function routePairs(limit = 6): [FlightForm, FlightForm][] {
 
 /** Какой рейс, скорее всего, будет следующим: обратно на базу или частый маршрут из базы. */
 function nextSuggestion(): { flight: FlightForm; why: string } | null {
-  const all = allFlights().filter((f) => validRoute(normalizeRoute(f.route)) && f.block.trim());
-  if (!all.length) return null;
-  const mem = routeMemory();
-  const home = homeBase();
-  const last = all[all.length - 1];
-  const arrival = normalizeRoute(last.route).split('-').at(-1)!;
+  const s = nextLikely(allFlights(), localIso(new Date()));
+  if (!s) return null;
   const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
-  if (arrival !== home) {
-    const back = mem.get(`${arrival}-${home}`) ?? [...mem.values()].reverse().find((f) => normalizeRoute(f.route).startsWith(`${arrival}-`));
-    if (back) return { flight: back, why: `последний рейс ${dm(last.date)} — в ${cityOf(arrival) || arrival}` };
-  }
-  const since = localIso(new Date(Date.now() - 90 * 864e5));
-  const freq = new Map<string, number>();
-  for (const f of all) {
-    const r = normalizeRoute(f.route);
-    if (f.date >= since && r.startsWith(`${arrival}-`) && !f.dh) freq.set(r, (freq.get(r) ?? 0) + 1);
-  }
-  const top = [...freq.entries()].sort((a, b) => b[1] - a[1])[0];
-  return top ? { flight: mem.get(top[0])!, why: `частый рейс из ${cityOf(arrival) || arrival}` } : null;
+  const city = cityOf(s.at) || s.at;
+  return { flight: s.flight, why: s.reason === 'return' ? `последний рейс ${dm(s.lastDate)} — в ${city}` : `частый рейс из ${city}` };
 }
 
 /** Счётчик месяца: налёт до гарантии и порогов, ночные, сумма и прогноз. */
@@ -3846,7 +3828,7 @@ function renderProfile(root: HTMLElement) {
         <div class="card-head">${icon('plane')}<h2>Telegram-бот</h2>${telegram.linked ? `<span class="pro-tag ok-tag">${icon('check')}подключён</span>` : ''}</div>
         <p class="muted small">${
           telegram.linked
-            ? `Подключён${telegram.username ? ` @${esc(telegram.username)}` : ''}. Пишите рейсы прямо в чат — <code>05.12 TAS-DXB 6:00 3:02 9:42</code> — они появятся здесь, а бот ответит, сколько к выплате.`
+            ? `Подключён${telegram.username ? ` @${esc(telegram.username)}` : ''}. Пишите рейсы прямо в чат — <code>05.12 TAS-DXB 6:00 3:02 9:42</code> — они появятся здесь, а бот ответит, сколько к выплате. Напоминание о рейсе вечером и итог месяца 1-го числа включаются в боте командой <code>/settings</code>; загруженный здесь листок бот тоже сверит и пришлёт расхождения.`
             : 'Добавляйте рейсы сообщением, смотрите итог месяца и получайте PDF прямо в Telegram — это тот же аккаунт.'
         }</p>
         <div class="row-actions">

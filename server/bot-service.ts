@@ -1,7 +1,7 @@
 // Логика Telegram-бота без Telegram: привязка аккаунта, рейсы, итоги месяца.
 // Бот (server/telegram.ts) только переводит сообщения в эти вызовы и обратно.
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, gt, lt } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, lt, ne, or, isNull } from 'drizzle-orm';
 import { calculateMonth } from '../src/calc/engine';
 import { type FlightForm, type FlightTotals, parseQuickLine, summarizeFlights } from '../src/calc/flights';
 import { type Outlook, monthOutlook } from '../src/calc/outlook';
@@ -58,6 +58,8 @@ const userCols = {
   proUntil: users.proUntil,
   proSource: users.proSource,
   telegramId: users.telegramId,
+  remindHour: users.remindHour,
+  monthlyOn: users.monthlyOn,
 };
 
 /** Погасить код: Telegram привязывается к аккаунту (один Telegram — один аккаунт). */
@@ -263,4 +265,47 @@ export async function removeFlights(db: DB, reg: Regulation, userId: string, mon
   }
   if (removed) await saveMonth(db, reg, userId, month, m);
   return removed;
+}
+
+// ---------- уведомления ----------
+
+/** Час по Ташкенту (0–23). */
+export function hourIn(now = new Date()): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }).format(now));
+}
+
+export async function setNotify(db: DB, userId: string, v: { remindHour?: number | null; monthlyOn?: boolean }) {
+  await db.update(users).set(v).where(eq(users.id, userId));
+}
+
+/** Все рейсы пользователя за все месяцы. */
+export async function userFlights(db: DB, userId: string): Promise<FlightForm[]> {
+  const rows = await db.select({ state: months.state }).from(months).where(eq(months.userId, userId));
+  return rows.flatMap((r) => ((r.state as MonthState).periods ?? []).flatMap((p) => p.flights ?? []));
+}
+
+/**
+ * Забрать пользователей, которым пора напомнить о рейсе (час совпал, сегодня ещё не напоминали).
+ * Отметка ставится сразу — повторный запуск или второй экземпляр сервера не продублирует сообщение.
+ */
+export async function claimReminders(db: DB, now = new Date()) {
+  const day = today(now);
+  return db
+    .update(users)
+    .set({ remindSent: day })
+    .where(and(isNotNull(users.telegramId), eq(users.remindHour, hourIn(now)), or(isNull(users.remindSent), ne(users.remindSent, day))))
+    .returning(userCols);
+}
+
+/** 1-го числа с 10:00 — итог прошлого месяца (один раз). */
+export async function claimMonthly(db: DB, now = new Date()) {
+  const d = today(now);
+  if (!d.endsWith('-01') || hourIn(now) < 10) return [];
+  const prev = shiftMonth(d.slice(0, 7), -1);
+  const rows = await db
+    .update(users)
+    .set({ monthlySent: prev })
+    .where(and(isNotNull(users.telegramId), eq(users.monthlyOn, true), or(isNull(users.monthlySent), ne(users.monthlySent, prev))))
+    .returning(userCols);
+  return rows.map((u) => ({ ...u, month: prev }));
 }
