@@ -250,9 +250,9 @@ export function calculatePeriod(
         part: 'piece',
       });
 
-    r.hints.push({ label: 'До гарантии', hours: clean(pos(Gadj - H)) });
-    r.hints.push({ label: 'Ночь до сверхгарантии', hours: clean(pos(GNadj - Nn)) });
-    r.hints.push({ label: `До ${num(T)} ч`, hours: clean(pos(T - H)) });
+    r.hints.push({ label: 'До гарантии', hours: clean(pos(Gadj - H)), target: Gadj, kind: 'guarantee' });
+    r.hints.push({ label: 'Ночь до сверхгарантии', hours: clean(pos(GNadj - Nn)), target: GNadj, kind: 'night' });
+    r.hints.push({ label: `До ${num(T)} ч`, hours: clean(pos(T - H)), target: T, kind: 'threshold' });
   } else if (position.kind === 'normative') {
     const k = reg.pilot.normative.k[ac]!;
     const normH = reg.pilot.normative.normHours;
@@ -315,8 +315,8 @@ export function calculatePeriod(
         amount: S * cp.k3 * F * c.holidayExtraMultiplier,
         part: 'piece',
       });
-    r.hints.push({ label: `До ${num(t1)} ч`, hours: clean(pos(t1 - H)) });
-    r.hints.push({ label: `До ${num(t2)} ч`, hours: clean(pos(t2 - H)) });
+    r.hints.push({ label: `До ${num(t1)} ч`, hours: clean(pos(t1 - H)), target: t1, kind: 'threshold' });
+    r.hints.push({ label: `До ${num(t2)} ч`, hours: clean(pos(t2 - H)), target: t2, kind: 'threshold' });
   }
 
   if (p.nightHolidayHours > 0 && position.kind !== 'fixed' && position.kind !== 'cabinIncluded' && H > 0)
@@ -369,7 +369,8 @@ export function calculatePeriod(
 
   r.piece = clean(r.lines.filter((l) => l.part === 'piece').reduce((s, l) => s + l.amount, 0));
   r.time = clean(r.lines.filter((l) => l.part === 'time').reduce((s, l) => s + l.amount, 0));
-  r.hints = r.hints.filter((x): x is Hint => x.hours > 0);
+  // Пройденные пороги остаются (hours = 0): по ним счётчик месяца рисует шкалу.
+  r.hints = r.hints.filter((x): x is Hint => x.hours > 0 || x.target != null);
   return r;
 }
 

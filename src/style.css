@@ -4508,3 +4508,178 @@ input[data-picker] {
   border-style: dashed;
   border-color: var(--primary);
 }
+
+/* ---------- мини-приложение: счётчик месяца, подсказка, туда-обратно ---------- */
+.outlook {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ol-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.ol-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ol-hours {
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ol-next {
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: right;
+}
+
+.ol-bar {
+  position: relative;
+  height: 10px;
+  margin: 2px 0 20px;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.ol-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.4s ease;
+}
+
+.ol-mark {
+  position: absolute;
+  top: -3px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ol-mark i {
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--ink-2);
+}
+
+.ol-mark.done i {
+  background: var(--primary-ink);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.ol-mark small {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ol-mark:last-child small {
+  transform: translateX(-35%);
+}
+
+.ol-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.ol-row .icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.ol-net {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.ol-forecast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ol-forecast span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.ol-hint {
+  margin: 0;
+}
+
+.card.next-flight {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 1px dashed var(--primary);
+  background: var(--primary-soft);
+}
+
+.sg-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sg-text b {
+  font-size: 1.05rem;
+}
+
+.sg-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.chip.pair {
+  border-style: dashed;
+}
+
+.ol-forecast .ol-flabel {
+  padding: 4px 0;
+  background: none;
+  color: var(--muted);
+}
+
+.ol-net small {
+  font-weight: 400;
+  color: var(--muted);
+}

@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { Bot, type BotConfig, type Context, InlineKeyboard, InputFile, Keyboard } from 'grammy';
 import { findPosition } from '../src/calc/engine';
 import { type FlightForm, formatDuration, parseDuration } from '../src/calc/flights';
-import { money } from '../src/calc/format';
+import { money, moneyRounded } from '../src/calc/format';
 import { type Payslip, reconcile } from '../src/calc/payslip';
 import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
 import { type AppState, sanitize, toMonthInput } from '../src/state';
@@ -221,6 +221,15 @@ export function createTelegram(o: TelegramOptions) {
       for (const l of p.lines) if (l.part !== 'info' && l.amount) lines.push(`${esc(l.title)}: ${money(l.amount)}`);
     if (v.result.extras) lines.push(`Прочие начисления: ${money(v.result.extras)}`);
     lines.push('', `Начислено: <b>${money(v.result.total)}</b>`, `НДФЛ: −${money(v.result.tax)}`, `💰 К выплате: <b>${money(v.result.net)} сум</b>`);
+    const ol = v.outlook;
+    const hm = (h: number) => formatDuration(Math.round(h * 60));
+    // Налёт последнего периода: от него считаются пороги.
+    const flown = ol.next ? ol.next.target - ol.next.left : Infinity;
+    const name = (m: { kind: string; label: string }) => (m.kind === 'guarantee' ? 'гарантия' : m.label);
+    const steps = ol.marks.map((m) => (m.target > flown ? `до ${m.kind === 'guarantee' ? 'гарантии' : m.label} ${hm(m.target - flown)}` : `${name(m)} ✓`));
+    if (steps.length) lines.push('', `🎯 ${steps.join(' · ')}`);
+    if (ol.forecast.length)
+      lines.push(`📈 Если налетать ещё: ${ol.forecast.map((f) => `+${String(f.hours).replace('.', ',')} ч → +${moneyRounded(f.net)}`).join(', ')}`);
     lines.push('', '<i>Справочный расчёт — не официальный документ.</i>');
     return lines.join('\n');
   }

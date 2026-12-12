@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { and, desc, eq, gt, lt } from 'drizzle-orm';
 import { calculateMonth } from '../src/calc/engine';
 import { type FlightForm, type FlightTotals, parseQuickLine, summarizeFlights } from '../src/calc/flights';
+import { type Outlook, monthOutlook } from '../src/calc/outlook';
 import { workingDays } from '../src/calc/paydates';
 import type { MonthResult, Regulation, Settings } from '../src/calc/types';
 import { DEFAULT_SETTINGS } from '../src/calc/types';
@@ -167,6 +168,7 @@ export interface MonthView {
   totals: FlightTotals;
   result: MonthResult;
   position: string;
+  outlook: Outlook;
 }
 
 export function viewMonth(reg: Regulation, month: string, st: MonthState): MonthView {
@@ -178,6 +180,7 @@ export function viewMonth(reg: Regulation, month: string, st: MonthState): Month
     totals: summarizeFlights(reg, month, flights),
     result: calculateMonth(reg, st.settings as Settings, toMonthInput(state)),
     position: st.periods[st.periods.length - 1].positionId,
+    outlook: monthOutlook(reg, st.settings as Settings, toMonthInput(state)),
   };
 }
 

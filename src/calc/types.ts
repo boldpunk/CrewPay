@@ -165,6 +165,9 @@ export interface Line {
 export interface Hint {
   label: string;
   hours: number;
+  /** Порог в часах налёта (или ночных — для kind 'night'). */
+  target?: number;
+  kind?: 'guarantee' | 'night' | 'threshold';
 }
 
 export interface PeriodResult {

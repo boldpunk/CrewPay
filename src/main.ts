@@ -1,6 +1,7 @@
 import './style.css';
 import { availableAircraft, calculateMonth, findPosition, positionsFor, statusesFor } from './calc/engine';
-import { coef, hours as fmtHours, money, num, parseHours, parseMoney } from './calc/format';
+import { coef, hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
+import { monthOutlook } from './calc/outlook';
 import { formatDate, paymentSchedule, workingDays } from './calc/paydates';
 import { type ReconRow, reconcile } from './calc/payslip';
 import {
@@ -468,10 +469,10 @@ function renderView() {
 const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** Уведомление с кнопкой «Вернуть» (после удаления свайпом). */
-function undoToast(msg: string, onUndo: () => void) {
+function undoToast(msg: string, onUndo: () => void, ic = 'trash') {
   const t = $('#toast');
   if (!t) return;
-  t.innerHTML = `${icon('trash')}<span>${esc(msg)}</span><button type="button" class="toast-undo">Вернуть</button>`;
+  t.innerHTML = `${icon(ic)}<span>${esc(msg)}</span><button type="button" class="toast-undo">Вернуть</button>`;
   t.classList.add('show', 'has-action');
   t.querySelector('button')!.addEventListener('click', () => {
     t.classList.remove('show', 'has-action');
@@ -1373,7 +1374,7 @@ function renderResult() {
     .join('');
 
   const hints = result.periods.flatMap((pr, i) =>
-    pr.hints.map(
+    pr.hints.filter((h) => h.hours > 0).map(
       (h) =>
         `<span class="hint-chip">${icon('clock')}${multi ? `П${i + 1}: ` : ''}${esc(h.label)} <b>${fmtHours(h.hours)} ч</b></span>`,
     ),
@@ -1789,12 +1790,23 @@ function newFlightForm(): string {
     ['Вчера', yesterdayIso],
   ].filter(([, iso]) => iso >= min && iso <= max);
   const recent = [...routeMemory().values()].reverse().slice(0, 8);
+  const pairs = routePairs();
   return `
     <form class="card new-flight" id="nf-form" autocomplete="off" novalidate>
       <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><span class="muted small head-note nf-keys">Tab — следующее поле, Enter — добавить</span></div>
       ${
         recent.length || dayChips.length
           ? `<div class="nf-quick">
+        ${
+          pairs.length
+            ? `<div class="chip-row pair-routes" role="group" aria-label="Туда-обратно одним нажатием">${pairs
+                .map(
+                  ([a, b]) =>
+                    `<button type="button" class="chip pair" data-pair="${esc(a.route)}|${esc(b.route)}" title="Добавить оба рейса"><b>${esc(a.route.replace('-', ' ⇄ '))}</b><small>туда-обратно · ${formatDuration(parseDuration(a.block) + parseDuration(b.block))}</small></button>`,
+                )
+                .join('')}</div>`
+            : ''
+        }
         ${dayChips.length ? `<div class="chip-row" role="group" aria-label="День">${dayChips.map(([t, iso]) => `<button type="button" class="chip day-chip${d.date === iso ? ' active' : ''}" data-day="${iso}">${icon('calendar')}${t}</button>`).join('')}</div>` : ''}
         ${
           recent.length
@@ -1962,6 +1974,22 @@ function bindNewFlight(root: HTMLElement) {
       err.hidden = true;
       haptic.tick();
       syncTelegramChrome();
+    }),
+  );
+  // Туда-обратно: оба рейса одним нажатием, время — из прошлых таких же рейсов.
+  form.querySelectorAll<HTMLButtonElement>('[data-pair]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const mem = routeMemory();
+      const legs = b.dataset.pair!.split('|').map((r) => mem.get(r)).filter((f): f is FlightForm => !!f);
+      if (legs.length !== 2) return;
+      const date = el('date').value || d.date;
+      draftHint = '';
+      draft = { ...freshDraft(), date, from: normalizeRoute(legs[1].route).split('-')[1] };
+      addFlightsUndoable(
+        root,
+        legs.map((f) => ({ date, route: f.route, block: f.block, night: f.night, duty: f.duty, dh: f.dh })),
+        `Добавлены ${legs[0].route} и ${legs[1].route}`,
+      );
     }),
   );
   // Время: кнопки ±5 минут и свайп по полю (каждые ~14 px — 5 минут).
@@ -2189,7 +2217,7 @@ function commitFlights(root: HTMLElement, rerender: boolean) {
   else refreshFlightSummary(root);
 }
 
-function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusField?: string) {
+function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusField?: string): FlightForm[] {
   const p = period();
   const added = items.map((x) => ({ ...x, id: newId() }));
   p.flights.push(...added);
@@ -2197,6 +2225,121 @@ function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusFie
   haptic.ok();
   if (focusField && added.length === 1)
     $<HTMLInputElement>(`.flight[data-id="${added[0].id}"] [data-f="${focusField}"]`, root)?.focus();
+  return added;
+}
+
+/** Добавить рейсы с кнопкой «Отменить» в уведомлении. */
+function addFlightsUndoable(root: HTMLElement, items: Omit<FlightForm, 'id'>[], msg: string) {
+  const added = addFlights(root, items);
+  const ids = new Set(added.map((f) => f.id));
+  undoToast(
+    msg,
+    () => {
+      for (const p of state.periods) p.flights = p.flights.filter((f) => !ids.has(f.id));
+      commitFlights(root, true);
+    },
+    'check',
+  );
+}
+
+/** Домашний аэропорт — откуда чаще всего вылетаем. */
+function homeBase(): string {
+  const n = new Map<string, number>();
+  for (const f of allFlights()) {
+    const r = normalizeRoute(f.route);
+    if (validRoute(r)) n.set(r.split('-')[0], (n.get(r.split('-')[0]) ?? 0) + 1);
+  }
+  return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'TAS';
+}
+
+/** Пары «туда-обратно», которые уже летали в обе стороны; первым — вылет из базы. */
+function routePairs(limit = 6): [FlightForm, FlightForm][] {
+  const mem = routeMemory();
+  const home = homeBase();
+  const seen = new Set<string>();
+  const out: [FlightForm, FlightForm][] = [];
+  for (const [r, f] of [...mem.entries()].reverse()) {
+    const legs = r.split('-');
+    if (legs.length !== 2) continue;
+    const back = mem.get(`${legs[1]}-${legs[0]}`);
+    const key = [...legs].sort().join('|');
+    if (!back || seen.has(key)) continue;
+    seen.add(key);
+    out.push(legs[1] === home ? [back, f] : [f, back]);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Какой рейс, скорее всего, будет следующим: обратно на базу или частый маршрут из базы. */
+function nextSuggestion(): { flight: FlightForm; why: string } | null {
+  const all = allFlights().filter((f) => validRoute(normalizeRoute(f.route)) && f.block.trim());
+  if (!all.length) return null;
+  const mem = routeMemory();
+  const home = homeBase();
+  const last = all[all.length - 1];
+  const arrival = normalizeRoute(last.route).split('-').at(-1)!;
+  const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  if (arrival !== home) {
+    const back = mem.get(`${arrival}-${home}`) ?? [...mem.values()].reverse().find((f) => normalizeRoute(f.route).startsWith(`${arrival}-`));
+    if (back) return { flight: back, why: `последний рейс ${dm(last.date)} — в ${cityOf(arrival) || arrival}` };
+  }
+  const since = localIso(new Date(Date.now() - 90 * 864e5));
+  const freq = new Map<string, number>();
+  for (const f of all) {
+    const r = normalizeRoute(f.route);
+    if (f.date >= since && r.startsWith(`${arrival}-`) && !f.dh) freq.set(r, (freq.get(r) ?? 0) + 1);
+  }
+  const top = [...freq.entries()].sort((a, b) => b[1] - a[1])[0];
+  return top ? { flight: mem.get(top[0])!, why: `частый рейс из ${cityOf(arrival) || arrival}` } : null;
+}
+
+/** Счётчик месяца: налёт до гарантии и порогов, ночные, сумма и прогноз. */
+function outlookCard(): string {
+  const input = toMonthInput(state);
+  // Норма не заполнена (новый месяц) — берём шестидневку из производственного календаря, как бот.
+  if (!(input.norm > 0)) {
+    const norm = workingDays(reg, state.month, true) ?? 0;
+    input.norm = norm;
+    if (input.periods.length === 1 && state.periods[0].worked.trim() === '') input.periods[0].worked = norm;
+  }
+  const o = monthOutlook(reg, state.settings, input);
+  if (!o.hours && !o.result) return '';
+  const hm = (h: number) => formatDuration(Math.round(h * 60));
+  const top = Math.max(o.hours, ...o.marks.map((m) => m.target)) * 1.06 || 1;
+  const lastH = input.periods.at(-1)?.hours ?? o.hours;
+  const pct = (h: number) => `${Math.min(100, (h / top) * 100).toFixed(1)}%`;
+  const status = o.next
+    ? `${o.next.kind === 'guarantee' ? 'до гарантии' : `до ${o.next.label}`} <b>${hm(o.next.left)}</b>`
+    : o.marks.length
+      ? `<b>все пороги пройдены</b>`
+      : '';
+  return `
+    <div class="card outlook">
+      <div class="ol-top">
+        <div><span class="ol-label">Налёт</span><b class="ol-hours">${hm(o.hours)}</b></div>
+        ${status ? `<div class="ol-next">${status}</div>` : ''}
+      </div>
+      ${
+        o.marks.length
+          ? `<div class="ol-bar" role="img" aria-label="Налёт ${hm(lastH)} из ${o.marks.map((m) => `${m.label} ${hm(m.target)}`).join(', ')}">
+        <span class="ol-fill" style="width:${pct(lastH)}"></span>
+        ${o.marks.map((m) => `<span class="ol-mark${lastH >= m.target ? ' done' : ''}" style="left:${pct(m.target)}"><i></i><small>${esc(m.kind === 'guarantee' ? `гар. ${hm(m.target)}` : m.label)}</small></span>`).join('')}
+      </div>`
+          : ''
+      }
+      <div class="ol-row">
+        <span>${icon('moon')}ночь ${hm(o.nightHours)}${o.night ? (o.night.left > 0 ? ` из ${hm(o.night.target)}` : ' · сверх гарантии') : ''}</span>
+        ${o.result ? `<span class="ol-net"><small>к выплате ≈</small> ${moneyRounded(o.result.net)}</span>` : ''}
+      </div>
+      ${
+        o.forecast.length
+          ? `<div class="ol-forecast"><span class="ol-flabel">Если налетать ещё</span>${o.forecast.map((f) => `<span>+${num(f.hours, 1).replace(/,0$/, '')} ч → <b>+${moneyRounded(f.net)}</b></span>`).join('')}</div>`
+          : !o.result
+            ? `<p class="muted small ol-hint">Сумма появится, когда на сайте указаны должность, тип ВС и ставка.</p>`
+            : ''
+      }
+    </div>`;
 }
 
 // ---------- мини-приложение Telegram: только быстрый ввод рейса ----------
@@ -2287,6 +2430,25 @@ function openAirportPicker(title: string, current: string, other: string, onPick
   document.body.appendChild(overlay);
 }
 
+/** «Сегодня, вероятно…» — следующий рейс одним нажатием (только в текущем месяце и если сегодня его ещё нет). */
+function suggestionCard(): string {
+  const today = localIso(new Date());
+  if (!today.startsWith(state.month)) return '';
+  const s = nextSuggestion();
+  if (!s) return '';
+  const route = normalizeRoute(s.flight.route);
+  if (state.periods.some((p) => p.flights.some((f) => f.date === today && normalizeRoute(f.route) === route))) return '';
+  const f = s.flight;
+  return `
+    <button type="button" class="card next-flight" data-suggest>
+      <span class="sg-text">
+        <span class="muted small">Сегодня, вероятно · ${esc(s.why)}</span>
+        <b>${f.dh ? 'DH ' : ''}${esc(route)}</b><span class="muted small"> ${esc(f.block)}${f.night && parseDuration(f.night) > 0 ? ` · ночь ${esc(f.night)}` : ''}</span>
+      </span>
+      <span class="sg-add">${icon('plus')}Добавить</span>
+    </button>`;
+}
+
 function renderQuick(root: HTMLElement) {
   document.body.classList.remove('typing');
   const p = period();
@@ -2299,10 +2461,12 @@ function renderQuick(root: HTMLElement) {
         <button class="icon-btn" data-qmonth="-1" aria-label="Предыдущий месяц">${icon('chevron', 'icon rot90')}</button>
         <div>
           <h1>${esc(monthLabel(state.month))}</h1>
-          <p class="muted small">${t.count} ${plural(t.count, 'рейс', 'рейса', 'рейсов')} · налёт ${formatDuration(t.flightMin)}${t.nightMin ? ` · ночь ${formatDuration(t.nightMin)}` : ''}</p>
+          <p class="muted small">${t.count ? `${t.count} ${plural(t.count, 'рейс', 'рейса', 'рейсов')}` : 'рейсов пока нет'}</p>
         </div>
         <button class="icon-btn" data-qmonth="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
       </div>
+      ${outlookCard()}
+      ${suggestionCard()}
       ${newFlightForm()}
       ${
         recent.length
@@ -2326,6 +2490,14 @@ function renderQuick(root: HTMLElement) {
     </section>`;
   bindNewFlight(root);
   bindSwipeDelete(root, $('#flight-list', root));
+  $('[data-suggest]', root)?.addEventListener('click', () => {
+    const s = nextSuggestion();
+    if (!s) return;
+    const f = s.flight;
+    draftHint = '';
+    draft = null;
+    addFlightsUndoable(root, [{ date: localIso(new Date()), route: f.route, block: f.block, night: f.night, duty: f.duty, dh: f.dh }], `Добавлен ${f.route} на сегодня`);
+  });
   root.querySelectorAll<HTMLButtonElement>('[data-qmonth]').forEach((b) =>
     b.addEventListener('click', () => {
       state.month = shiftMonth(state.month, Number(b.dataset.qmonth));
