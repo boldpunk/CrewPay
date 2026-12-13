@@ -4864,3 +4864,79 @@ input[data-picker] {
   border: 1px solid var(--warn-line);
 }
 .offline-chip .icon { flex: none; width: 16px; height: 16px; }
+
+/* ---------- Отчёт OTP ---------- */
+.otp-entry .icon:first-child { color: var(--primary); }
+.otp-new { width: 100%; justify-content: center; margin-bottom: 14px; }
+.otp-empty { text-align: center; padding: 18px 0; }
+.otp-list { list-style: none; margin: 0; padding: 0; }
+.otp-list li + li { border-top: 1px solid var(--line); }
+.otp-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  width: 100%; padding: 12px 2px; border: 0; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.otp-row-date { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 64px; }
+.otp-row b { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.otp-dev-badge {
+  font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line);
+}
+.otp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn-line); }
+.otp-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.otp-head-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.otp-head-grid .field { margin: 0; }
+.otp-head-grid .otp-wide { grid-column: 1 / -1; }
+.otp-head-grid input[type='date'] {
+  width: 100%; min-height: 48px; padding: 11px 12px; border: 1px solid var(--line);
+  border-radius: var(--r-md); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 16px;
+}
+.otp-ac { display: flex; gap: 8px; margin: 12px 0 6px; }
+.otp-items { list-style: none; margin: 0; padding: 0; }
+.otp-item { padding: 10px 0; }
+.otp-item + .otp-item { border-top: 1px solid var(--line); }
+.otp-label { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; font-size: 14px; line-height: 1.35; margin-bottom: 8px; }
+.otp-label > span:nth-child(2) { flex: 1 1 0; min-width: 0; }
+.otp-dur-slot { flex-basis: 100%; padding-left: 34px; }
+.otp-dur-slot:empty { display: none; }
+[data-head='flightNo'], [data-head='route'] { text-transform: uppercase; }
+.otp-no {
+  flex: none; min-width: 26px; text-align: center; font-size: 12px; font-weight: 700;
+  padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--muted);
+}
+.otp-item.is-done .otp-no { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.otp-item.is-na .otp-label { color: var(--muted); }
+.otp-dur { font-size: 12px; font-weight: 600; color: var(--ok); }
+.otp-dur.over { color: var(--danger); }
+.otp-input { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.otp-input input.otp-time,
+.otp-input input.otp-count {
+  width: 82px; min-height: 42px; padding: 8px 10px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.otp-input input.invalid { border-color: var(--danger); }
+.otp-input input:disabled { opacity: 0.5; }
+.otp-sep { color: var(--muted); }
+.otp-input .otp-na { margin-left: auto; }
+.otp-devs { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.otp-devs li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--danger); }
+.otp-devs .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+#otp-notes {
+  width: 100%; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface-2); color: var(--ink); font: inherit; font-size: 16px; resize: vertical;
+}
+.otp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 24px; }
+.otp-actions .btn { flex: 1 1 140px; justify-content: center; }
+.otp-actions .danger-text { color: var(--danger); }
+.otp-print { display: none; }
+@media print {
+  body.printing-otp > *:not(.otp-print) { display: none !important; }
+  body.printing-otp .otp-print { display: block; color: #000; font: 11px/1.3 Arial, sans-serif; }
+  .otp-print h2 { font-size: 15px; text-align: center; margin: 0 0 8px; }
+  .otp-print .sign { text-align: right; margin: 0 0 8px; }
+  .otp-print .sign span { display: block; font-size: 9px; color: #444; }
+  .otp-print table { width: 100%; border-collapse: collapse; }
+  .otp-print th, .otp-print td { border: 1px solid #000; padding: 3px 5px; vertical-align: top; text-align: left; }
+  .otp-print tr.sec th { text-align: center; background: #eee; }
+  .otp-print td:first-child { width: 24px; text-align: center; }
+}

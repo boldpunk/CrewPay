@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
-import { and, desc, eq, ilike, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { type Payslip, reconcile } from '../src/calc/payslip';
 import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
@@ -31,7 +31,8 @@ import { createLinkCode, unlinkTelegram } from './bot-service';
 import type { DB } from './db';
 import { renderReport } from './report';
 import { monthKey, stateSchema, totalsOf } from './monthstate';
-import { months, orders, payslips, profiles, proRequests, users } from './schema';
+import { months, orders, otpReports, payslips, profiles, proRequests, users } from './schema';
+import { sanitizeOtp } from '../src/calc/otp';
 
 export interface AppOptions {
   db: DB;
@@ -563,6 +564,35 @@ export function createApp(opts: AppOptions) {
     const u = requireActive(c);
     const month = monthKey.parse(c.req.param('month'));
     await db.delete(months).where(and(eq(months.userId, u.id), eq(months.month, month)));
+    return c.json({ ok: true });
+  });
+
+  // ---------- отчёты OTP ----------
+
+  const MAX_OTP = 500;
+  app.get('/api/otp', async (c) => {
+    const u = requireActive(c);
+    const rows = await db.select({ data: otpReports.data }).from(otpReports).where(eq(otpReports.userId, u.id)).orderBy(desc(otpReports.updatedAt)).limit(MAX_OTP);
+    return c.json({ reports: rows.map((r) => sanitizeOtp(r.data)).filter(Boolean) });
+  });
+
+  app.put('/api/otp/:id', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    const u = requireActive(c);
+    const report = sanitizeOtp({ ...(await c.req.json()), id: c.req.param('id') });
+    if (!report) throw new HttpError(400, 'Некорректный отчёт');
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(otpReports).where(eq(otpReports.userId, u.id));
+    const exists = await db.select({ id: otpReports.id }).from(otpReports).where(and(eq(otpReports.userId, u.id), eq(otpReports.id, report.id))).limit(1);
+    if (!exists.length && n >= MAX_OTP) throw new HttpError(422, 'Слишком много отчётов — удалите старые');
+    await db
+      .insert(otpReports)
+      .values({ userId: u.id, id: report.id, data: report, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: [otpReports.userId, otpReports.id], set: { data: report, updatedAt: new Date() } });
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/otp/:id', async (c) => {
+    const u = requireActive(c);
+    await db.delete(otpReports).where(and(eq(otpReports.userId, u.id), eq(otpReports.id, c.req.param('id'))));
     return c.json({ ok: true });
   });
 

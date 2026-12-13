@@ -46,9 +46,10 @@ import {
 import { icon, logoMark } from './ui/icons';
 import { type PowChallenge, type PowSolution, solvePow } from './pow';
 import { haptic, loadTelegram, setTelegram, telegramApp } from './tgapp';
+import { type OtpCtx, otpCount, otpSync, otpUnsynced, renderOtp } from './otpview';
 import { CENTRUM_AIRPORTS, cityOf, isCentrum, matchAirport } from './airports';
 
-type View = 'calc' | 'flights' | 'history' | 'reference' | 'profile' | 'settings' | 'pro' | 'legal';
+type View = 'calc' | 'flights' | 'history' | 'reference' | 'profile' | 'settings' | 'pro' | 'legal' | 'otp';
 /** guest — не вошёл; pending — ждёт администратора; blocked — доступ закрыт; offline — нет связи и нет сохранённого доступа. */
 type Access = 'guest' | 'pending' | 'blocked' | 'active' | 'offline';
 
@@ -428,8 +429,9 @@ function syncTelegramChrome() {
   if (!tg) return;
   const form = access === 'active' && !!document.getElementById('nf-form');
   const route = draft && draft.from.length === 3 && draft.to.length === 3 ? ` ${draft.from}-${draft.to}` : '';
-  tg.MainButton.setParams({ text: `Добавить рейс${route}`, is_visible: form, is_active: true });
-  tg.BackButton.hide();
+  tg.MainButton.setParams({ text: `Добавить рейс${route}`, is_visible: form && view !== 'otp', is_active: true });
+  if (view === 'otp') tg.BackButton.show();
+  else tg.BackButton.hide();
 }
 
 function go(v: View) {
@@ -458,6 +460,7 @@ function renderView() {
   const root = $('#view')!;
   if (view === 'legal') return renderLegal(root);
   if (access !== 'active') return renderGate(root);
+  if (view === 'otp') return renderOtp(root, otpCtx());
   // В Telegram — только быстрый ввод рейса; журнал, расчёт и отчёты — на сайте.
   if (telegramApp()) return renderQuick(root);
   if (view === 'calc') renderCalc(root);
@@ -2169,6 +2172,7 @@ function renderFlights(root: HTMLElement) {
         <div class="ft-grid" id="ft-totals">${flightTotalsHtml()}</div>
         <div id="ft-gauge">${gauge()}</div>
       </div>
+      ${otpCard()}
 
       ${newFlightForm()}
 
@@ -2581,6 +2585,35 @@ function suggestionCard(): string {
     </button>`;
 }
 
+/** Отчёт OTP заполняют бригадиры и инструкторы СБП; у кого отчёты уже есть — тоже видят. */
+function showOtp(): boolean {
+  const p = period();
+  return (p.category === 'cabin' && p.positionId !== 'fa') || otpCount() > 0;
+}
+function otpCard(): string {
+  if (!showOtp()) return '';
+  const n = otpCount();
+  return `<button class="card to-calc otp-entry" data-otp-go>
+    <span>${icon('receipt')}<span>Отчёт OTP — график движения рейса</span></span>${n ? `<b>${n}</b>` : ''}${icon('chevron', 'icon rot-90')}
+  </button>`;
+}
+function otpCtx(): OtpCtx {
+  return {
+    esc,
+    toast,
+    canSync: () => !!account && access === 'active' && serverUp,
+    accountId: () => account?.id ?? null,
+    crewName: () => profile?.name ?? '',
+    lastFlight: () => {
+      const f = [...period().flights].filter((x) => x.route).sort((a, b) => b.date.localeCompare(a.date))[0];
+      return f ? { date: f.date, route: f.route } : null;
+    },
+    offlineChip,
+    inTelegram: !!telegramApp(),
+    confirm: (m, ok) => ask(m, ok, true),
+  };
+}
+
 function renderQuick(root: HTMLElement) {
   document.body.classList.remove('typing');
   const p = period();
@@ -2601,6 +2634,7 @@ function renderQuick(root: HTMLElement) {
       ${outlookCard()}
       ${suggestionCard()}
       ${newFlightForm()}
+      ${otpCard()}
       ${
         recent.length
           ? `<div class="card">
@@ -4561,12 +4595,24 @@ function markUnsynced(on: boolean) {
   } catch {
     /* хранилище недоступно */
   }
-  if (telegramApp() && view === 'flights') renderView();
+  updateOfflineChip();
+}
+/** Плашку «нет сети» обновляем на месте — без перерисовки страницы (не сбивая ввод). */
+function updateOfflineChip() {
+  const page = document.querySelector('#view .page');
+  if (!page) return;
+  const html = offlineChip();
+  const cur = page.querySelector('.offline-chip');
+  if (cur) {
+    if (html) cur.outerHTML = html;
+    else cur.remove();
+  } else if (html) page.querySelector('.quick-head, .otp-top, .page-head')?.insertAdjacentHTML('afterend', html);
 }
 function offlineChip(): string {
   if (navigator.onLine && !unsynced) return '';
+  if (!telegramApp() && view !== 'otp') return '';
   return `<p class="offline-chip" role="status">${icon('refresh')}<span>${
-    navigator.onLine ? 'Не всё сохранено в аккаунте — повторим автоматически' : 'Нет сети — рейсы сохранены на телефоне и уйдут в аккаунт, когда появится связь'
+    navigator.onLine ? 'Не всё сохранено в аккаунте — повторим автоматически' : 'Нет сети — всё сохранено на телефоне и уйдёт в аккаунт, когда появится связь'
   }</span></p>`;
 }
 let reconnecting = false;
@@ -4579,11 +4625,17 @@ async function onReconnect() {
       if (!serverUp) return;
       await loadAccount();
     } else await refreshFromCloud();
+    const otpPending = otpUnsynced();
     if (unsynced && account && access === 'active') {
       await cloudSaveNow();
       if (!unsynced) toast('Связь есть — рейсы сохранены в аккаунте');
     }
-    renderView();
+    const otpChanged = await otpSync(otpCtx());
+    if (otpPending && !otpUnsynced() && !unsynced) toast('Связь есть — отчёты OTP сохранены в аккаунте');
+    if (view === 'otp') {
+      updateOfflineChip();
+      if ((otpChanged || otpPending) && !document.querySelector('#view .otp-items')) renderView();
+    } else renderView();
   } finally {
     reconnecting = false;
   }
@@ -4739,6 +4791,11 @@ async function loadAccount() {
     });
     saveHistory(history);
     pendingLocal = before.filter((h) => !history.some((x) => x.month === h.month));
+    // Отчёты OTP с других устройств: появятся в списке, а карточка — у тех, у кого их ещё не было.
+    void otpSync(otpCtx()).then((changed) => {
+      const typing = document.activeElement?.matches('input, textarea, select');
+      if (changed && !typing && (view === 'flights' || view === 'otp')) renderView();
+    });
     // Новый аккаунт без данных профиля — отправляем то, что уже есть на устройстве.
     if (!me.profile.employeeId && (profile?.employeeId || Object.keys(salaries).length)) syncProfileSoon();
   } catch (e) {
@@ -4774,7 +4831,12 @@ async function boot() {
       if (f) f.requestSubmit();
       else go('flights');
     });
-    tg.BackButton.onClick(() => go('flights'));
+    tg.BackButton.onClick(() => {
+      // В отчёте OTP «Назад» сначала ведёт к списку отчётов.
+      const back = document.querySelector<HTMLButtonElement>('[data-otp-back]');
+      if (view === 'otp' && back) back.click();
+      else go('flights');
+    });
   }
   history = loadHistory();
   profile = loadProfile();
@@ -4857,8 +4919,11 @@ async function boot() {
 
   document.addEventListener('visibilitychange', () => void (unsynced ? onReconnect() : refreshFromCloud()));
   window.addEventListener('online', () => void onReconnect());
-  window.addEventListener('offline', () => {
-    if (telegramApp() && view === 'flights') renderView();
+  window.addEventListener('offline', updateOfflineChip);
+  app.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-otp-go]')) return;
+    haptic.tap();
+    go('otp');
   });
   if (unsynced && account && access === 'active') void cloudSaveNow();
 

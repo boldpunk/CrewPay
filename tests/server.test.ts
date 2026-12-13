@@ -340,6 +340,30 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     expect((await (await call('/api/months')).json()).months).toHaveLength(0);
   });
 
+  it('отчёты OTP: сохранение, обновление, удаление, чужие не видны', async () => {
+    cookie = '';
+    const r = await register({ email: 'otp@example.com', password: 'otp password 1' });
+    cookie = r.headers.get('set-cookie')!.split(';')[0];
+    const rep = { id: 'otp-abc123', date: '2026-06-28', flightNo: 'XX101', route: 'AAA-BBB', aircraft: 'A320', values: { '4': '21:38/21:48', junk: 'x' }, notes: '', updatedAt: '2026-06-28T20:00:00Z' };
+    expect((await call('/api/otp/otp-abc123', { method: 'PUT', json: rep })).status).toBe(200);
+    expect((await call('/api/otp/otp-abc123', { method: 'PUT', json: { ...rep, values: { '4': '21:38/21:50' } } })).status).toBe(200);
+    expect((await call('/api/otp/bad', { method: 'PUT', json: rep })).status).toBe(400);
+    let list = (await (await call('/api/otp')).json()).reports;
+    expect(list).toHaveLength(1);
+    expect(list[0].values).toEqual({ '4': '21:38/21:50' });
+    const mine = cookie;
+    cookie = '';
+    const o = await register({ email: 'otp2@example.com', password: 'otp password 2' });
+    cookie = o.headers.get('set-cookie')!.split(';')[0];
+    expect((await (await call('/api/otp')).json()).reports).toHaveLength(0);
+    await call('/api/otp/otp-abc123', { method: 'DELETE' });
+    cookie = mine;
+    expect((await (await call('/api/otp')).json()).reports).toHaveLength(1);
+    await call('/api/otp/otp-abc123', { method: 'DELETE' });
+    list = (await (await call('/api/otp')).json()).reports;
+    expect(list).toHaveLength(0);
+  });
+
   it('защита от ботов: без решения, повтор, скрытое поле', async () => {
     cookie = '';
     const none = await call('/api/auth/register', { method: 'POST', json: { email: 'bot1@example.com', password: 'password1' } });

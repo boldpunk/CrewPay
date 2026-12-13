@@ -194,6 +194,20 @@ export const telegramLinks = pgTable('telegram_links', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
+/** Отчёты OTP (технологический график движения рейса) — заполняются в мини-приложении, в том числе без сети. */
+export const otpReports = pgTable(
+  'otp_reports',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    data: jsonb('data').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] })],
+);
+
 /** Идемпотентная миграция: выполняется при каждом запуске сервера. */
 export const MIGRATION = `
 create extension if not exists pgcrypto;
@@ -312,5 +326,12 @@ create table if not exists click_transactions (
   amount text not null,
   state text not null,
   created_at timestamptz not null default now()
+);
+create table if not exists otp_reports (
+  user_id uuid not null references users(id) on delete cascade,
+  id text not null,
+  data jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id)
 );
 `;

@@ -1,3 +1,4 @@
+import type { OtpReport } from './calc/otp';
 // Клиент API. Если сервера нет (предпросмотр, статический хостинг) — приложение работает локально.
 import type { Payslip, PayslipImport } from './calc/payslip';
 import type { PowChallenge, PowSolution } from './pow';
@@ -186,6 +187,9 @@ export const api = {
   saveMonth: (month: string, state: unknown, payslipId: string | null, draft = false) =>
     req<{ month: string; totals: ServerMonth['totals'] }>(`api/months/${month}${draft ? '?draft=1' : ''}`, { method: 'PUT', json: { state, payslipId } }),
   deleteMonth: (month: string) => req<{ ok: true }>(`api/months/${month}`, { method: 'DELETE' }),
+  otpList: () => req<{ reports: OtpReport[] }>('api/otp'),
+  otpSave: (r: OtpReport) => req<{ ok: true }>(`api/otp/${encodeURIComponent(r.id)}`, { method: 'PUT', json: r }),
+  otpDelete: (id: string) => req<{ ok: true }>(`api/otp/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   uploadPayslip: (file: File) => {
     const fd = new FormData();
     fd.set('file', file);
