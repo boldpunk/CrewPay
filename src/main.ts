@@ -3,6 +3,7 @@ import { availableAircraft, calculateMonth, findPosition, positionsFor, statuses
 import { coef, hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
 import { monthOutlook } from './calc/outlook';
 import { homeBase as homeBaseOf, nextLikely } from './calc/suggest';
+import { type RosterFlight, parseRoster } from './calc/roster';
 import { formatDate, paymentSchedule, workingDays } from './calc/paydates';
 import { type ReconRow, reconcile } from './calc/payslip';
 import {
@@ -38,6 +39,7 @@ import {
   saveProfile,
   saveSalaries,
   saveState,
+  sanitize,
   syncFlightsToPeriod as syncPeriodFlights,
   toMonthInput,
 } from './state';
@@ -1794,7 +1796,8 @@ function newFlightForm(): string {
   const pairs = routePairs();
   return `
     <form class="card new-flight" id="nf-form" autocomplete="off" novalidate>
-      <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><span class="muted small head-note nf-keys">Tab — следующее поле, Enter — добавить</span></div>
+      <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><span class="muted small head-note nf-keys">Tab — следующее поле, Enter — добавить</span><button type="button" class="btn small ghost nf-roster" data-roster title="Рейсы со скриншотов расписания Meridian Crew">${icon('upload')}Ростер</button></div>
+      ${pendingBanner()}
       ${
         recent.length || dayChips.length
           ? `<div class="nf-quick">
@@ -1977,6 +1980,12 @@ function bindNewFlight(root: HTMLElement) {
       syncTelegramChrome();
     }),
   );
+  $('[data-roster]', root)?.addEventListener('click', () => pickRoster(root));
+  $('[data-pending-add]', root)?.addEventListener('click', () => {
+    const items = pendingRoster.filter((f) => f.date.startsWith(state.month));
+    pendingRoster = pendingRoster.filter((f) => !f.date.startsWith(state.month));
+    addRosterFlights(root, items);
+  });
   // Туда-обратно: оба рейса одним нажатием, время — из прошлых таких же рейсов.
   form.querySelectorAll<HTMLButtonElement>('[data-pair]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -2227,6 +2236,140 @@ function addFlights(root: HTMLElement, items: Omit<FlightForm, 'id'>[], focusFie
   if (focusField && added.length === 1)
     $<HTMLInputElement>(`.flight[data-id="${added[0].id}"] [data-f="${focusField}"]`, root)?.focus();
   return added;
+}
+
+// ---------- импорт ростера Meridian Crew (скриншоты) ----------
+
+/** Распознанные рейсы других месяцев: предлагаются, когда пользователь откроет их месяц. */
+let pendingRoster: RosterFlight[] = [];
+
+function pendingBanner(): string {
+  const n = pendingRoster.filter((f) => f.date.startsWith(state.month)).length;
+  return n
+    ? `<div class="roster-pending">${icon('calendar')}<span>Из ростера: ${n} ${plural(n, 'рейс', 'рейса', 'рейсов')} за ${esc(monthLabel(state.month).toLowerCase())}</span><button type="button" class="btn small primary" data-pending-add>Добавить</button></div>`
+    : '';
+}
+
+const rosterKey = (date: string, route: string) => `${date}|${normalizeRoute(route)}`;
+
+function addRosterFlights(root: HTMLElement, items: RosterFlight[]) {
+  if (!items.length) return;
+  const have = new Set(allFlights().map((f) => rosterKey(f.date, f.route)));
+  const fresh = items.filter((f) => !have.has(rosterKey(f.date, `${f.from}-${f.to}`)));
+  if (!fresh.length) return toast('Эти рейсы уже в журнале');
+  draft = null;
+  draftHint = '';
+  addFlightsUndoable(
+    root,
+    fresh.map((f) => ({ date: f.date, route: `${f.from}-${f.to}`, block: formatDuration(f.blockMin), night: f.nightMin ? formatDuration(f.nightMin) : '', duty: '', dh: false })),
+    `Из ростера: ${fresh.length} ${plural(fresh.length, 'рейс', 'рейса', 'рейсов')}`,
+  );
+}
+
+function pickRoster(root: HTMLElement) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.multiple = true;
+  input.addEventListener('change', () => {
+    const files = [...(input.files ?? [])].slice(0, 12);
+    if (files.length) void importRoster(root, files);
+  });
+  input.click();
+}
+
+async function importRoster(root: HTMLElement, files: File[]) {
+  const overlay = document.createElement('div');
+  overlay.className = 'sheet-overlay';
+  overlay.innerHTML = `
+    <div class="sheet roster-sheet" role="dialog" aria-modal="true" aria-label="Ростер">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head"><h2>Ростер Meridian</h2><button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('x')}</button></div>
+      <div class="sheet-body"><p class="muted">Готовлю распознавание…</p><div class="ol-bar"><span class="ol-fill" style="width:2%"></span></div></div>
+    </div>`;
+  const body = overlay.querySelector<HTMLElement>('.sheet-body')!;
+  let closed = false;
+  const close = () => {
+    closed = true;
+    overlay.classList.add('closing');
+    setTimeout(() => overlay.remove(), 180);
+  };
+  overlay.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === overlay || t.closest('[data-close]')) close();
+  });
+  document.body.appendChild(overlay);
+
+  const today = localIso(new Date());
+  let flights: RosterFlight[];
+  try {
+    const { ocrPage } = await import('./ocr');
+    const pages = [];
+    for (const [i, f] of files.entries()) {
+      const set = (p: number) => {
+        const done = (i + p) / files.length;
+        body.innerHTML = `<p class="muted">Распознаю ${files.length > 1 ? `${i + 1} из ${files.length}` : 'скриншот'}… Картинка не покидает телефон.</p><div class="ol-bar"><span class="ol-fill" style="width:${Math.max(2, done * 100).toFixed(0)}%"></span></div>`;
+      };
+      set(0);
+      pages.push(await ocrPage(f, set));
+      if (closed) return;
+    }
+    flights = parseRoster(pages, today);
+  } catch (e) {
+    console.error(e);
+    body.innerHTML = '<p class="nf-error">Не удалось распознать — проверьте интернет (первый раз загружается ~7 МБ) и попробуйте ещё раз.</p>';
+    return;
+  }
+  if (!flights.length) {
+    body.innerHTML = `<p>Рейсов не нашёл.</p><p class="muted small">Нужны скриншоты экрана <b>Schedule</b> в Meridian Crew, где видны даты слева и строки вида «TAS 14:05 … ALA». Можно выбрать сразу несколько.</p>`;
+    return;
+  }
+  const have = new Set(allFlights().map((f) => rosterKey(f.date, f.route)));
+  const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  const rows = flights.map((f, i) => {
+    const dup = have.has(rosterKey(f.date, `${f.from}-${f.to}`));
+    const future = f.date > today;
+    return `
+      <label class="roster-row${dup ? ' dup' : ''}">
+        <input type="checkbox" data-i="${i}" ${dup ? 'disabled' : future ? '' : 'checked'} />
+        <span class="rr-date">${dm(f.date)}</span>
+        <span class="rr-route"><b>${f.from}-${f.to}</b><small>${f.dep}–${f.arr} местн.</small></span>
+        <span class="rr-time">${formatDuration(f.blockMin)}${f.nightMin ? `<small>ночь ${formatDuration(f.nightMin)}</small>` : ''}</span>
+        <span class="rr-tag">${dup ? 'уже есть' : future ? 'план' : ''}</span>
+      </label>`;
+  });
+  body.innerHTML = `
+    <p class="muted small">Время — плановое из ростера, ночные — 22:00–06:00 по Ташкенту. Будущие рейсы не отмечены: добавьте их после полёта или отметьте сами.</p>
+    <div class="roster-list">${rows.join('')}</div>
+    <button type="button" class="btn primary roster-add" data-roster-add></button>`;
+  const addBtn = body.querySelector<HTMLButtonElement>('[data-roster-add]')!;
+  const checked = () => [...body.querySelectorAll<HTMLInputElement>('input[data-i]:checked')].map((x) => flights[Number(x.dataset.i)]);
+  const sync = () => {
+    const n = checked().length;
+    addBtn.disabled = !n;
+    addBtn.textContent = n ? `Добавить ${n} ${plural(n, 'рейс', 'рейса', 'рейсов')}` : 'Отметьте рейсы';
+  };
+  body.addEventListener('change', sync);
+  sync();
+  addBtn.addEventListener('click', () => {
+    const picked = checked();
+    const here = picked.filter((f) => f.date.startsWith(state.month));
+    const other = picked.filter((f) => !f.date.startsWith(state.month));
+    const otherKeys = new Set(other.map((f) => rosterKey(f.date, `${f.from}-${f.to}`)));
+    pendingRoster = [...pendingRoster.filter((f) => !otherKeys.has(rosterKey(f.date, `${f.from}-${f.to}`))), ...other];
+    close();
+    if (here.length) addRosterFlights(root, here);
+    else rerenderFlightsView(root);
+    if (other.length) {
+      const months = [...new Set(other.map((f) => monthLabel(f.date.slice(0, 7)).toLowerCase()))].join(', ');
+      setTimeout(() => toast(`Ещё ${other.length} — за ${months}: откройте этот месяц, они будут ждать`), here.length ? 2600 : 0);
+    }
+  });
+}
+
+function rerenderFlightsView(root: HTMLElement) {
+  if (telegramApp()) renderQuick(root);
+  else renderFlights(root);
 }
 
 /** Добавить рейсы с кнопкой «Отменить» в уведомлении. */
@@ -2482,12 +2625,8 @@ function renderQuick(root: HTMLElement) {
   });
   root.querySelectorAll<HTMLButtonElement>('[data-qmonth]').forEach((b) =>
     b.addEventListener('click', () => {
-      state.month = shiftMonth(state.month, Number(b.dataset.qmonth));
-      draft = null;
-      draftHint = '';
-      persist();
       haptic.tick();
-      renderQuick(root);
+      void switchFlightsMonth(Number(b.dataset.qmonth)).then(() => renderQuick(root));
     }),
   );
   $('[data-open-site]', root)?.addEventListener('click', () => {
@@ -2562,12 +2701,7 @@ function bindFlights(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-go=calc]').forEach((b) => b.addEventListener('click', () => go('calc')));
   root.querySelectorAll<HTMLButtonElement>('[data-fmonth]').forEach((b) =>
     b.addEventListener('click', () => {
-      state.month = shiftMonth(state.month, Number(b.dataset.fmonth));
-      draft = null;
-      draftHint = '';
-      if (state.payslip?.parsed.month !== state.month) state.payslip = null;
-      persist();
-      renderFlights(root);
+      void switchFlightsMonth(Number(b.dataset.fmonth)).then(() => renderFlights(root));
     }),
   );
   root.querySelectorAll<HTMLButtonElement>('[data-fperiod]').forEach((b) =>
@@ -4357,7 +4491,15 @@ let cloudTimer = 0;
 function cloudSaveSoon() {
   if (!account || access !== 'active') return;
   clearTimeout(cloudTimer);
-  cloudTimer = window.setTimeout(async () => {
+  cloudTimer = window.setTimeout(() => void cloudSaveNow(), 1500);
+}
+
+/** Сохранить рабочий месяц сразу (перед переключением на другой месяц). */
+async function cloudSaveNow() {
+  clearTimeout(cloudTimer);
+  cloudTimer = 0;
+  if (!account || access !== 'active') return;
+  {
     const month = state.month;
     const snapshot = structuredClone({ norm: state.norm, periods: state.periods, extras: state.extras, settings: state.settings });
     try {
@@ -4376,7 +4518,52 @@ function cloudSaveSoon() {
     } catch {
       /* незаполненный расчёт сервер не примет — сохранится, когда данные будут полными */
     }
-  }, 1500);
+  }
+}
+
+/**
+ * Журнал рейсов: перейти на другой месяц — его рейсы из аккаунта (или истории), а не перенос текущих.
+ * Нового месяца ещё нет — должность, оклад и настройки берём из текущего, рейсы пустые.
+ */
+async function switchFlightsMonth(delta: number) {
+  const pending = cloudTimer !== 0;
+  if (pending) await cloudSaveNow();
+  const target = shiftMonth(state.month, delta);
+  let saved: AppState['periods'] | null = null;
+  let rest: Partial<Pick<AppState, 'norm' | 'extras' | 'settings'>> = {};
+  if (account && access === 'active')
+    try {
+      const row = (await api.months()).months.find((m) => m.month === target);
+      if (row) {
+        const st = row.state as Partial<AppState>;
+        saved = st.periods ?? null;
+        rest = { norm: st.norm, extras: st.extras, settings: st.settings };
+      }
+    } catch {
+      /* офлайн — история на устройстве */
+    }
+  if (!saved) {
+    const h = history.find((x) => x.month === target);
+    if (h) {
+      saved = h.state.periods;
+      rest = { norm: h.state.norm, extras: h.state.extras, settings: h.state.settings };
+    }
+  }
+  const next = saved
+    ? sanitize(reg, { ...state, ...rest, month: target, periods: structuredClone(saved), active: 0, payslip: null })
+    : sanitize(reg, {
+        ...state,
+        month: target,
+        norm: '',
+        extras: [],
+        active: 0,
+        payslip: null,
+        periods: [{ ...state.periods[state.periods.length - 1], hours: '', nightHours: '', holidayHours: '', nightHolidayHours: '', deadheadHours: '', worked: '', flights: [] }],
+      });
+  Object.assign(state, next);
+  draft = null;
+  draftHint = '';
+  persist();
 }
 
 /** Вернулись на вкладку (например, из Telegram) — подтягиваем новые рейсы. */

@@ -4693,3 +4693,96 @@ input[data-picker] {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
+
+/* ---------- импорт ростера ---------- */
+.nf-roster {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.new-flight .card-head .nf-keys + .nf-roster {
+  margin-left: 12px;
+}
+
+.roster-pending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  font-size: 14px;
+}
+
+.roster-pending span {
+  flex: 1;
+  min-width: 0;
+}
+
+.roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 14px;
+}
+
+.roster-row {
+  display: grid;
+  grid-template-columns: 22px 46px 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.roster-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.roster-row.dup {
+  opacity: 0.55;
+}
+
+.rr-date {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.rr-route,
+.rr-time {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rr-time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rr-route small,
+.rr-time small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rr-tag {
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.roster-add {
+  width: 100%;
+  justify-content: center;
+}
+
+.roster-sheet .sheet-body {
+  overflow-y: auto;
+}

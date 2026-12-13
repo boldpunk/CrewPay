@@ -8,3 +8,4 @@ accounts/
 dist-server
 .scratch
 .env
+public/ocr

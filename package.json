@@ -5,6 +5,7 @@
   "description": "Калькулятор месячного налёта и сдельной оплаты экипажа",
   "type": "module",
   "scripts": {
+    "prebuild": "node scripts/ocr-assets.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -13,9 +14,11 @@
     "build:embed": "node scripts/build-embed.mjs",
     "dev:server": "tsx watch server/index.ts",
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist-server/index.mjs && rm -rf dist-server/fonts && cp -r server/fonts dist-server/fonts",
-    "start": "node dist-server/index.mjs"
+    "start": "node dist-server/index.mjs",
+    "predev": "node scripts/ocr-assets.mjs"
   },
   "devDependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "@types/node": "^26.6.4",
     "@types/pdfkit": "^0.17.6",
     "@types/pg": "^8.23.1",
@@ -34,6 +37,7 @@
     "pdfjs-dist": "^6.3.289",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
+    "tesseract.js": "^7.0.0",
     "zod": "^4.6.5"
   }
 }
