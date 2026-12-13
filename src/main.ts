@@ -2338,6 +2338,21 @@ async function importRoster(root: HTMLElement, files: File[]) {
     body.innerHTML = `<p>Рейсов не нашёл.</p><p class="muted small">Нужны скриншоты экрана <b>Schedule</b> в Meridian Crew, где видны даты слева и строки вида «TAS 14:05 … ALA». Можно выбрать сразу несколько.</p>`;
     return;
   }
+  // Рейсы, добавленные раньше без времени вылета, получают его из ростера — для календаря.
+  const byKey = new Map(flights.map((f) => [rosterKey(f.date, `${f.from}-${f.to}`), f]));
+  let timed = 0;
+  for (const p of state.periods)
+    for (const f of p.flights) {
+      const r = f.dep ? undefined : byKey.get(rosterKey(f.date, f.route));
+      if (!r) continue;
+      f.dep = r.dep;
+      f.depTz = r.depTz;
+      timed++;
+    }
+  if (timed) {
+    saveState(state);
+    cloudSaveSoon();
+  }
   const have = new Set(allFlights().map((f) => rosterKey(f.date, f.route)));
   const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
   const rows = flights.map((f, i) => {
