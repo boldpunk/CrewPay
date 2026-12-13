@@ -367,6 +367,13 @@ const TABS: [View, string, string][] = [
 ];
 /** На телефоне 5 вкладок; «Настройки» открываются из профиля. */
 const MOBILE_TABS = TABS.filter(([id]) => id !== 'settings');
+/** Отчёт OTP — отдельный раздел (бумажная отчётность бригадира), не связан с налётом. */
+const OTP_TAB: [View, string, string] = ['otp', 'OTP', 'receipt'];
+const withOtp = (tabs: [View, string, string][]) => {
+  if (!showOtp()) return tabs;
+  const i = tabs.findIndex(([id]) => id === 'reference');
+  return [...tabs.slice(0, i), OTP_TAB, ...tabs.slice(i)];
+};
 
 function renderShell() {
   const ini = profile?.name ? initials(profile.name) : '';
@@ -380,7 +387,7 @@ function renderShell() {
           <span class="wordmark">Crew<span>Pay</span></span>
         </button>
         ${open ? `<nav class="nav-desktop" aria-label="Разделы">
-          ${TABS.filter(([id]) => id !== 'profile')
+          ${withOtp(TABS.filter(([id]) => id !== 'profile'))
             .map(
               ([id, label, ic]) =>
                 `<button class="nav-link${view === id ? ' active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></button>`,
@@ -408,8 +415,12 @@ function renderShell() {
         </a>
       </div>
     </footer>
-    ${open ? `<nav class="tabbar" aria-label="Разделы">
-      ${MOBILE_TABS.map(
+    ${open && telegramApp() && showOtp() ? `<nav class="tg-tabbar" aria-label="Разделы">
+      <button class="tab${view !== 'otp' ? ' active' : ''}" data-view="flights">${icon('plane')}<span>Рейсы</span></button>
+      <button class="tab${view === 'otp' ? ' active' : ''}" data-view="otp">${icon('receipt')}<span>Отчёт OTP</span></button>
+    </nav>` : ''}
+    ${open ? `<nav class="tabbar" aria-label="Разделы" style="--tabs:${withOtp(MOBILE_TABS).length}">
+      ${withOtp(MOBILE_TABS).map(
         ([id, label, ic]) =>
           `<button class="tab${view === id || (id === 'profile' && (view === 'settings' || view === 'pro')) ? ' active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></button>`,
       ).join('')}
@@ -435,8 +446,8 @@ function syncTelegramChrome() {
 }
 
 function go(v: View) {
-  const from = TABS.findIndex(([id]) => id === view);
-  const to = TABS.findIndex(([id]) => id === v);
+  const from = withOtp(TABS).findIndex(([id]) => id === view);
+  const to = withOtp(TABS).findIndex(([id]) => id === v);
   view = v;
   syncPath();
   renderShell();
@@ -2172,7 +2183,6 @@ function renderFlights(root: HTMLElement) {
         <div class="ft-grid" id="ft-totals">${flightTotalsHtml()}</div>
         <div id="ft-gauge">${gauge()}</div>
       </div>
-      ${otpCard()}
 
       ${newFlightForm()}
 
@@ -2585,25 +2595,26 @@ function suggestionCard(): string {
     </button>`;
 }
 
-/** Отчёт OTP заполняют бригадиры и инструкторы СБП; у кого отчёты уже есть — тоже видят. */
+/** Раздел OTP — у бригадиров и инструкторов СБП; у кого отчёты уже есть — тоже. */
 function showOtp(): boolean {
   const p = period();
   return (p.category === 'cabin' && p.positionId !== 'fa') || otpCount() > 0;
-}
-function otpCard(): string {
-  if (!showOtp()) return '';
-  const n = otpCount();
-  return `<button class="card to-calc otp-entry" data-otp-go>
-    <span>${icon('receipt')}<span>Отчёт OTP — график движения рейса</span></span>${n ? `<b>${n}</b>` : ''}${icon('chevron', 'icon rot-90')}
-  </button>`;
 }
 function otpCtx(): OtpCtx {
   return {
     esc,
     toast,
-    canSync: () => !!account && access === 'active' && serverUp,
+    canSync: () => !!account && access === 'active' && serverUp && isPro(),
     accountId: () => account?.id ?? null,
     crewName: () => profile?.name ?? '',
+    isPro,
+    openPro: () => {
+      const tg = telegramApp();
+      if (!tg) return go('pro');
+      const url = `${location.origin}/`;
+      if (tg.openLink) tg.openLink(url);
+      else window.open(url, '_blank');
+    },
     lastFlight: () => {
       const f = [...period().flights].filter((x) => x.route).sort((a, b) => b.date.localeCompare(a.date))[0];
       return f ? { date: f.date, route: f.route } : null;
@@ -2634,7 +2645,6 @@ function renderQuick(root: HTMLElement) {
       ${outlookCard()}
       ${suggestionCard()}
       ${newFlightForm()}
-      ${otpCard()}
       ${
         recent.length
           ? `<div class="card">
@@ -4792,9 +4802,11 @@ async function loadAccount() {
     saveHistory(history);
     pendingLocal = before.filter((h) => !history.some((x) => x.month === h.month));
     // Отчёты OTP с других устройств: появятся в списке, а карточка — у тех, у кого их ещё не было.
+    const hadTab = showOtp();
     void otpSync(otpCtx()).then((changed) => {
-      const typing = document.activeElement?.matches('input, textarea, select');
-      if (changed && !typing && (view === 'flights' || view === 'otp')) renderView();
+      if (!changed || document.activeElement?.matches('input, textarea, select')) return;
+      if (showOtp() !== hadTab) renderShell();
+      else if (view === 'otp') renderView();
     });
     // Новый аккаунт без данных профиля — отправляем то, что уже есть на устройстве.
     if (!me.profile.employeeId && (profile?.employeeId || Object.keys(salaries).length)) syncProfileSoon();
@@ -4920,11 +4932,6 @@ async function boot() {
   document.addEventListener('visibilitychange', () => void (unsynced ? onReconnect() : refreshFromCloud()));
   window.addEventListener('online', () => void onReconnect());
   window.addEventListener('offline', updateOfflineChip);
-  app.addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('[data-otp-go]')) return;
-    haptic.tap();
-    go('otp');
-  });
   if (unsynced && account && access === 'active') void cloudSaveNow();
 
   // Ссылки на разделы внутри страниц (например, «условия использования» в форме регистрации).

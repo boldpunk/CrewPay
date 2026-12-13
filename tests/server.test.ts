@@ -362,6 +362,9 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     await call('/api/otp/otp-abc123', { method: 'DELETE' });
     list = (await (await call('/api/otp')).json()).reports;
     expect(list).toHaveLength(0);
+    // Отчёт OTP — функция Pro.
+    await pool.query(`update users set pro_until = null, pro_source = null where email = 'otp@example.com'`);
+    expect((await call('/api/otp/otp-abc123', { method: 'PUT', json: rep })).status).toBe(402);
   });
 
   it('защита от ботов: без решения, повтор, скрытое поле', async () => {

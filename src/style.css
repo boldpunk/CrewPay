@@ -341,7 +341,7 @@ h2 {
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(var(--tabs, 5), 1fr);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -4866,7 +4866,17 @@ input[data-picker] {
 .offline-chip .icon { flex: none; width: 16px; height: 16px; }
 
 /* ---------- Отчёт OTP ---------- */
-.otp-entry .icon:first-child { color: var(--primary); }
+/* Мини-приложение: две вкладки снизу — рейсы и отчёт OTP */
+.tg-tabbar { display: none; }
+body.tg .tg-tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: grid; grid-template-columns: 1fr 1fr;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+body.tg:has(.tg-tabbar) #view { padding-bottom: calc(var(--tabbar-h) + 24px); }
 .otp-new { width: 100%; justify-content: center; margin-bottom: 14px; }
 .otp-empty { text-align: center; padding: 18px 0; }
 .otp-list { list-style: none; margin: 0; padding: 0; }
@@ -4940,3 +4950,9 @@ input[data-picker] {
   .otp-print tr.sec th { text-align: center; background: #eee; }
   .otp-print td:first-child { width: 24px; text-align: center; }
 }
+
+.otp-feats { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.otp-feats li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.otp-feats .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--ok); }
+.otp-upsell .btn.primary { width: 100%; justify-content: center; }
+.otp-upsell .card-head .icon { color: var(--primary); }

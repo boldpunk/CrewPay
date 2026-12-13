@@ -577,7 +577,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.put('/api/otp/:id', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
-    const u = requireActive(c);
+    const u = requirePro(c);
     const report = sanitizeOtp({ ...(await c.req.json()), id: c.req.param('id') });
     if (!report) throw new HttpError(400, 'Некорректный отчёт');
     const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(otpReports).where(eq(otpReports.userId, u.id));

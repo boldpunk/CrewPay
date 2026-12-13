@@ -31,6 +31,8 @@ export interface OtpCtx {
   lastFlight(): { date: string; route: string } | null;
   offlineChip(): string;
   inTelegram: boolean;
+  isPro(): boolean;
+  openPro(): void;
   confirm(msg: string, ok: string): Promise<boolean>;
 }
 
@@ -300,7 +302,35 @@ function printSheet(r: OtpReport, ctx: OtpCtx) {
   setTimeout(done, 60000);
 }
 
+function upsellHtml(ctx: OtpCtx): string {
+  const n = store.reports.length;
+  return `
+    <section class="page otp-page">
+      <div class="page-head">
+        <h1>Отчёт OTP</h1>
+        <p class="muted">Технологический график движения рейса — готовый шаблон бумажного отчёта бригадира.</p>
+      </div>
+      <div class="card otp-upsell">
+        <div class="card-head">${icon('crown')}<h2>Доступно в CrewPay Pro</h2></div>
+        <ul class="otp-feats">
+          <li>${icon('check')}<span>Все пункты бланка: время кнопкой «Сейчас», n/a, трапы, автобусы</span></li>
+          <li>${icon('check')}<span>Сверка с нормативами A320/A321 и A330 и готовая фраза для «Примечаний»</span></li>
+          <li>${icon('check')}<span>Работает без сети — в самолёте и на перроне</span></li>
+          <li>${icon('check')}<span>Скопировать текстом или распечатать как бланк</span></li>
+        </ul>
+        ${n ? `<p class="muted small">На этом телефоне сохранено отчётов: ${n}. Они откроются снова с Pro.</p>` : ''}
+        <button type="button" class="btn primary" data-otp-pro>${icon('crown')}<span>${ctx.inTelegram ? 'Оформить Pro на сайте' : 'Оформить Pro'}</span></button>
+        ${ctx.inTelegram ? `<p class="muted small">Или командой /pro в боте.</p>` : ''}
+      </div>
+    </section>`;
+}
+
 export function renderOtp(root: HTMLElement, ctx: OtpCtx) {
+  if (!ctx.isPro()) {
+    root.innerHTML = upsellHtml(ctx);
+    root.querySelector('[data-otp-pro]')?.addEventListener('click', () => ctx.openPro());
+    return;
+  }
   const r = editing ? store.reports.find((x) => x.id === editing) : undefined;
   if (!r) editing = null;
   root.innerHTML = r ? editorHtml(r, ctx) : listHtml(ctx);
