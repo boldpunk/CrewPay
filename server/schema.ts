@@ -29,6 +29,8 @@ export const users = pgTable('users', {
   monthlyOn: boolean('monthly_on').notNull().default(true),
   /** Месяц (YYYY-MM), итог которого уже отправлен. */
   monthlySent: text('monthly_sent'),
+  /** День (YYYY-MM-DD), когда уже напомнили о выплате. */
+  paySent: text('pay_sent'),
   /** Код приглашения: crewpay.uz/?ref=<код>. */
   refCode: text('ref_code').unique(),
   /** Кто пригласил. */
@@ -246,6 +248,7 @@ alter table users add column if not exists remind_hour integer;
 alter table users add column if not exists remind_sent text;
 alter table users add column if not exists monthly_on boolean not null default true;
 alter table users add column if not exists monthly_sent text;
+alter table users add column if not exists pay_sent text;
 alter table users add column if not exists ref_code text;
 create unique index if not exists users_ref_code_key on users(ref_code);
 alter table users add column if not exists referred_by uuid references users(id) on delete set null;

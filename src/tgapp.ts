@@ -45,6 +45,8 @@ export async function loadTelegram(): Promise<TgWebApp | null> {
       s.src = 'https://telegram.org/js/telegram-web-app.js';
       s.onload = () => resolve();
       s.onerror = () => resolve();
+      // Плохая связь: не держим экран загрузки дольше нескольких секунд.
+      setTimeout(resolve, 6000);
       document.head.appendChild(s);
     });
   }

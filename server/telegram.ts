@@ -8,6 +8,7 @@ import { type FlightForm, formatDuration, parseDuration } from '../src/calc/flig
 import { money, moneyRounded } from '../src/calc/format';
 import { type Payslip, reconcile } from '../src/calc/payslip';
 import { nextLikely } from '../src/calc/suggest';
+import { isoDay, payouts } from '../src/calc/paydates';
 import { DEFAULT_SETTINGS, type Regulation, type Settings } from '../src/calc/types';
 import { type AppState, sanitize, toMonthInput } from '../src/state';
 import {
@@ -15,6 +16,7 @@ import {
   addFlightsFromText,
   botAccess,
   claimMonthly,
+  claimPayday,
   claimReminders,
   currentMonth,
   loadMonth,
@@ -361,6 +363,8 @@ export function createTelegram(o: TelegramOptions) {
     if (steps.length) lines.push('', `🎯 ${steps.join(' · ')}`);
     if (ol.forecast.length)
       lines.push(`📈 Если налетать ещё: ${ol.forecast.map((f) => `+${String(f.hours).replace('.', ',')} ч → +${moneyRounded(f.net)}`).join(', ')}`);
+    const pays = payouts(reg, month, v.result);
+    if (pays.length) lines.push(`💸 ${pays.map((p) => `${p.kind === 'salary' ? 'оклад' : 'сдельная'} до ${dm(isoDay(p.date))} ≈ ${moneyRounded(p.net)}`).join(' · ')}`);
     lines.push('', '<i>Справочный расчёт — не официальный документ.</i>');
     return lines.join('\n');
   }
@@ -540,8 +544,8 @@ export function createTelegram(o: TelegramOptions) {
       `Напоминание о рейсе: <b>${u.remindHour == null ? 'выключено' : `в ${u.remindHour}:00`}</b>`,
       'Бот спросит, летали ли вы сегодня, и предложит вероятный рейс одной кнопкой. Если рейс за сегодня уже есть — промолчит.',
       '',
-      `Итог месяца 1-го числа: <b>${u.monthlyOn ? 'включён' : 'выключен'}</b>`,
-      'Сколько начислено за прошлый месяц и напоминание прислать листок для сверки.',
+      `Итог месяца и дни выплат: <b>${u.monthlyOn ? 'включены' : 'выключены'}</b>`,
+      'Сколько начислено за прошлый месяц, в дни выплат (15-го и 30-го) — сколько придёт, и напоминание прислать листок.',
     ].join('\n');
     const kb = new InlineKeyboard();
     kb.text(u.remindHour == null ? '• выкл' : 'выкл', 'n:r:off');
@@ -618,12 +622,30 @@ export function createTelegram(o: TelegramOptions) {
     return true;
   }
 
+  /** День выплаты: сколько примерно придёт и просьба прислать листок. */
+  async function sendPayday(u: BotUser & { month: string; kinds: ('salary' | 'piece')[] }) {
+    const m = await loadMonth(o.db, u.id, u.month);
+    if (!m) return false;
+    const reg = await o.regulation();
+    const v = viewMonth(reg, u.month, m.state);
+    if (v.result.errors.length) return false;
+    const due = payouts(reg, u.month, v.result).filter((p) => u.kinds.includes(p.kind));
+    if (!due.length) return false;
+    const what = due.map((p) => `${p.kind === 'salary' ? 'оклад' : 'сдельная часть'} ≈ <b>${moneyRounded(p.net)} сум</b>`).join(', ');
+    await bot.api.sendMessage(u.telegramId!, `💸 Сегодня срок выплаты за ${monthName(u.month)}: ${what}.\n\nПришёл расчётный листок? Пришлите PDF сюда — сверю построчно.`, { parse_mode: 'HTML' });
+    return true;
+  }
+
   /** Раз в несколько минут: напоминания и итоги месяца. Возвращает число отправленных сообщений. */
   async function tick(now = new Date()): Promise<number> {
     let sent = 0;
     for (const u of await claimReminders(o.db, now)) {
       if (botAccess(o.admins, u).access !== 'active') continue;
       sent += Number(await sendReminder(u, now).catch((e) => (console.error('telegram remind:', e), false)));
+    }
+    for (const u of await claimPayday(o.db, await o.regulation(), now)) {
+      if (botAccess(o.admins, u).access !== 'active') continue;
+      sent += Number(await sendPayday(u).catch((e) => (console.error('telegram payday:', e), false)));
     }
     for (const u of await claimMonthly(o.db, now)) {
       if (botAccess(o.admins, u).access !== 'active') continue;

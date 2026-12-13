@@ -4,7 +4,7 @@ import { coef, hours as fmtHours, money, moneyRounded, num, parseHours, parseMon
 import { monthOutlook } from './calc/outlook';
 import { homeBase as homeBaseOf, nextLikely } from './calc/suggest';
 import { type RosterFlight, parseRoster } from './calc/roster';
-import { formatDate, paymentSchedule, workingDays } from './calc/paydates';
+import { formatDate, paymentSchedule, payouts, workingDays } from './calc/paydates';
 import { type ReconRow, reconcile } from './calc/payslip';
 import {
   type FlightForm,
@@ -2458,6 +2458,13 @@ function outlookCard(): string {
         ${o.result ? `<span class="ol-net"><small>к выплате ≈</small> ${moneyRounded(o.result.net)}</span>` : ''}
       </div>
       ${
+        o.result
+          ? `<div class="ol-pay">${payouts(reg, state.month, o.result)
+              .map((p) => `<span>${icon('calendar')}${p.kind === 'salary' ? 'оклад' : 'сдельная'} до ${p.date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '')} · <b>≈ ${moneyRounded(p.net)}</b></span>`)
+              .join('')}</div>`
+          : ''
+      }
+      ${
         o.forecast.length
           ? `<div class="ol-forecast"><span class="ol-flabel">Если налетать ещё</span>${o.forecast.map((f) => `<span>+${num(f.hours, 1).replace(/,0$/, '')} ч → <b>+${moneyRounded(f.net)}</b></span>`).join('')}</div>`
           : !o.result
@@ -2590,6 +2597,7 @@ function renderQuick(root: HTMLElement) {
         </div>
         <button class="icon-btn" data-qmonth="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
       </div>
+      ${offlineChip()}
       ${outlookCard()}
       ${suggestionCard()}
       ${newFlightForm()}
@@ -2878,23 +2886,62 @@ function plural(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
+/** Налёт и ночные месяца из истории (сумма периодов). */
+function entryHours(h: HistoryEntry): { hours: number; night: number } {
+  return h.state.periods.reduce(
+    (a, p) => ({ hours: a.hours + (parseHours(p.hours) || 0), night: a.night + (parseHours(p.nightHours) || 0) }),
+    { hours: 0, night: 0 },
+  );
+}
+
+let historyMetric: 'net' | 'hours' = 'net';
+
 function renderHistory(root: HTMLElement) {
   const last12 = [...history].sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
-  const max = Math.max(...last12.map((h) => h.net), 1);
+  const value = (h: HistoryEntry) => (historyMetric === 'net' ? h.net : entryHours(h).hours);
+  const fmt = (h: HistoryEntry) => (historyMetric === 'net' ? `${money(h.net)} сум` : `${fmtHours(entryHours(h).hours)} ч`);
+  const max = Math.max(...last12.map(value), 1);
   const avg = history.length ? history.reduce((s, h) => s + h.net, 0) / history.length : 0;
+
+  // Год: суммы, средний налёт и лучший месяц по выплате и по налёту.
+  const yearNet = last12.reduce((s, h) => s + h.net, 0);
+  const yearHours = last12.reduce((s, h) => s + entryHours(h).hours, 0);
+  const yearNight = last12.reduce((s, h) => s + entryHours(h).night, 0);
+  const best = [...last12].sort((a, b) => b.net - a.net)[0];
+  const most = [...last12].sort((a, b) => entryHours(b).hours - entryHours(a).hours)[0];
+  const perHour = yearHours > 0 ? yearNet / yearHours : 0;
+  const summary =
+    last12.length > 1
+      ? `
+    <div class="card year-card">
+      <div class="card-head">${icon('star')}<h2>${last12.length === 12 ? 'За 12 месяцев' : `За ${last12.length} ${plural(last12.length, 'месяц', 'месяца', 'месяцев')}`}</h2></div>
+      <div class="year-grid">
+        <div><span class="muted small">к выплате</span><b>${moneyRounded(yearNet)}</b><small class="muted">сум</small></div>
+        <div><span class="muted small">налёт</span><b>${fmtHours(yearHours)}</b><small class="muted">ч · ночь ${fmtHours(yearNight)}</small></div>
+        <div><span class="muted small">в среднем за час</span><b>${moneyRounded(perHour)}</b><small class="muted">сум к выплате</small></div>
+        <div><span class="muted small">лучший месяц</span><b>${esc(monthLabel(best.month, true))} ${best.month.slice(0, 4)}</b><small class="muted">${moneyRounded(best.net)} сум</small></div>
+        ${most.month !== best.month ? `<div><span class="muted small">больше всего налёта</span><b>${esc(monthLabel(most.month, true))} ${most.month.slice(0, 4)}</b><small class="muted">${fmtHours(entryHours(most).hours)} ч</small></div>` : ''}
+      </div>
+    </div>`
+      : '';
 
   const chart =
     last12.length > 1
       ? `
     <figure class="card chart-card">
-      <figcaption class="card-head">${icon('trendUp')}<h2>К выплате по месяцам</h2></figcaption>
+      <figcaption class="card-head">${icon('trendUp')}<h2>${historyMetric === 'net' ? 'К выплате' : 'Налёт'} по месяцам</h2>
+        <div class="segmented seg-small" role="tablist">
+          <button type="button" role="tab" class="seg${historyMetric === 'net' ? ' active' : ''}" data-metric="net" aria-selected="${historyMetric === 'net'}">Сумма</button>
+          <button type="button" role="tab" class="seg${historyMetric === 'hours' ? ' active' : ''}" data-metric="hours" aria-selected="${historyMetric === 'hours'}">Налёт</button>
+        </div>
+      </figcaption>
       <div class="bars">
         ${last12
           .map(
             (h) => `
-          <button class="bar-col" data-open-month="${h.month}" aria-label="${esc(monthLabel(h.month))}: ${money(h.net)} сум">
-            <span class="bar-tip">${esc(monthLabel(h.month))}<b>${money(h.net)}</b></span>
-            <span class="bar-area"><span class="bar" style="height:${Math.max(3, (h.net / max) * 100).toFixed(1)}%"></span></span>
+          <button class="bar-col" data-open-month="${h.month}" aria-label="${esc(monthLabel(h.month))}: ${fmt(h)}">
+            <span class="bar-tip">${esc(monthLabel(h.month))}<b>${fmt(h)}</b></span>
+            <span class="bar-area"><span class="bar${h === best && historyMetric === 'net' ? ' best' : ''}" style="height:${Math.max(3, (value(h) / max) * 100).toFixed(1)}%"></span></span>
             <span class="bar-label">${esc(monthLabel(h.month, true))}</span>
           </button>`,
           )
@@ -2909,6 +2956,7 @@ function renderHistory(root: HTMLElement) {
         <h1>История</h1>
         ${history.length ? `<p class="muted">${history.length} ${plural(history.length, 'месяц', 'месяца', 'месяцев')} · в среднем ${money(avg)} сум к выплате</p>` : ''}
       </div>
+      ${summary}
       ${chart}
       ${
         history.length
@@ -2950,6 +2998,12 @@ function renderHistory(root: HTMLElement) {
       ${account ? `<div class="card" id="slips"><div class="card-head">${icon('receipt')}<h2>Расчётные листки</h2></div><div class="skeleton"><i></i><i></i><i></i></div></div>` : ''}
     </section>`;
   if (account) loadSlips(root);
+  root.querySelectorAll<HTMLButtonElement>('[data-metric]').forEach((b) =>
+    b.addEventListener('click', () => {
+      historyMetric = b.dataset.metric as 'net' | 'hours';
+      renderHistory(root);
+    }),
+  );
 
   const openEntry = (h: HistoryEntry) => {
     state = {
@@ -4488,7 +4542,56 @@ function mergeServerFlights(months: { month: string; state: unknown }[]): number
 
 let cloudTimer = 0;
 /** Журнал рейсов сохраняется в аккаунт сам — бот видит то же, что сайт. */
+// ---------- офлайн ----------
+// Рейсы всегда сохраняются на устройстве; в аккаунт уходят, когда появится связь.
+const UNSYNCED_KEY = 'crewpay.unsynced';
+let unsynced = (() => {
+  try {
+    return localStorage.getItem(UNSYNCED_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
+function markUnsynced(on: boolean) {
+  if (unsynced === on) return;
+  unsynced = on;
+  try {
+    if (on) localStorage.setItem(UNSYNCED_KEY, '1');
+    else localStorage.removeItem(UNSYNCED_KEY);
+  } catch {
+    /* хранилище недоступно */
+  }
+  if (telegramApp() && view === 'flights') renderView();
+}
+function offlineChip(): string {
+  if (navigator.onLine && !unsynced) return '';
+  return `<p class="offline-chip" role="status">${icon('refresh')}<span>${
+    navigator.onLine ? 'Не всё сохранено в аккаунте — повторим автоматически' : 'Нет сети — рейсы сохранены на телефоне и уйдут в аккаунт, когда появится связь'
+  }</span></p>`;
+}
+let reconnecting = false;
+async function onReconnect() {
+  if (reconnecting || access === 'guest') return;
+  reconnecting = true;
+  try {
+    if (!serverUp || !account) {
+      serverUp = await api.available();
+      if (!serverUp) return;
+      await loadAccount();
+    } else await refreshFromCloud();
+    if (unsynced && account && access === 'active') {
+      await cloudSaveNow();
+      if (!unsynced) toast('Связь есть — рейсы сохранены в аккаунте');
+    }
+    renderView();
+  } finally {
+    reconnecting = false;
+  }
+}
+
 function cloudSaveSoon() {
+  // Открыли без сети: аккаунт ещё не подтянулся — отправим, когда связь появится.
+  if (!account && access === 'active') return markUnsynced(true);
   if (!account || access !== 'active') return;
   clearTimeout(cloudTimer);
   cloudTimer = window.setTimeout(() => void cloudSaveNow(), 1500);
@@ -4504,6 +4607,7 @@ async function cloudSaveNow() {
     const snapshot = structuredClone({ norm: state.norm, periods: state.periods, extras: state.extras, settings: state.settings });
     try {
       const r = await api.saveMonth(month, snapshot, state.payslip?.id ?? null, true);
+      markUnsynced(false);
       if (r.totals.errors) return;
       const entry: HistoryEntry = {
         month,
@@ -4515,8 +4619,9 @@ async function cloudSaveNow() {
       };
       history = [entry, ...history.filter((h) => h.month !== month)].sort((a, b) => b.month.localeCompare(a.month));
       saveHistory(history);
-    } catch {
-      /* незаполненный расчёт сервер не примет — сохранится, когда данные будут полными */
+    } catch (e) {
+      // Нет сети — повторим при появлении связи. Незаполненный расчёт сервер не примет — сохранится, когда данные будут полными.
+      if (!(e instanceof ApiError)) markUnsynced(true);
     }
   }
 }
@@ -4750,7 +4855,12 @@ async function boot() {
     m.querySelector('span')!.textContent = label;
   });
 
-  document.addEventListener('visibilitychange', () => void refreshFromCloud());
+  document.addEventListener('visibilitychange', () => void (unsynced ? onReconnect() : refreshFromCloud()));
+  window.addEventListener('online', () => void onReconnect());
+  window.addEventListener('offline', () => {
+    if (telegramApp() && view === 'flights') renderView();
+  });
+  if (unsynced && account && access === 'active') void cloudSaveNow();
 
   // Ссылки на разделы внутри страниц (например, «условия использования» в форме регистрации).
   app.addEventListener('click', (e) => {

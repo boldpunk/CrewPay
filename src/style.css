@@ -4786,3 +4786,81 @@ input[data-picker] {
 .roster-sheet .sheet-body {
   overflow-y: auto;
 }
+
+/* ---------- история: итоги года ---------- */
+.seg-small {
+  margin: 0 0 0 auto;
+  padding: 3px;
+  min-width: 150px;
+}
+
+.seg-small .seg {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.chart-card .card-head {
+  flex-wrap: wrap;
+}
+
+.year-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.year-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.year-grid b {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bar.best {
+  background: var(--c-extra);
+}
+
+.ol-pay {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ol-pay .icon {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.ol-pay b {
+  color: var(--ink-2);
+}
+
+/* Мини-приложение без сети */
+.offline-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+}
+.offline-chip .icon { flex: none; width: 16px; height: 16px; }

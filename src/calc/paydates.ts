@@ -57,3 +57,30 @@ export function workingDays(reg: Regulation, ym: string, sixDay: boolean): numbe
   }
   return n;
 }
+
+/** Дата YYYY-MM-DD по местному календарю. */
+export function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export interface Payout {
+  kind: 'salary' | 'piece';
+  date: Date;
+  /** Примерно к выплате: «на руки» делится пропорционально начисленному. */
+  net: number;
+}
+
+/**
+ * Выплаты за месяц по срокам раздела 4: оклад — к 15-му, сдельная часть (и прочие начисления) — к 30-му.
+ * Налог удерживается с обеих частей, поэтому «на руки» делится в пропорции начисленного.
+ */
+export function payouts(reg: Regulation, ym: string, r: { total: number; net: number; time: number; piece: number; extras: number }): Payout[] {
+  const s = paymentSchedule(reg, ym);
+  if (!s || !(r.total > 0)) return [];
+  const share = (x: number) => Math.round((r.net * x) / r.total);
+  const salary = share(r.time);
+  return [
+    { kind: 'salary' as const, date: s.salary, net: salary },
+    { kind: 'piece' as const, date: s.piece, net: Math.round(r.net) - salary },
+  ].filter((p) => p.net > 0);
+}

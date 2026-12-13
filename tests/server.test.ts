@@ -6,6 +6,7 @@ import { Pow, solve } from '../server/captcha';
 import { addFlightsFromText, createLinkCode, currentMonth, loadMonth, redeemLinkCode, removeFlights, shiftMonth, today, userByTelegram, viewMonth } from '../server/bot-service';
 import { createTelegram, verifyInitData } from '../server/telegram';
 import { createHmac } from 'node:crypto';
+import { isoDay, paymentSchedule } from '../src/calc/paydates';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -856,6 +857,17 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       expect(monthly.body.text).toContain('Итог за');
       expect(monthly.body.text).toContain('пришлите PDF');
       expect(await tg.tick(morning)).toBe(0);
+      // День выплаты сдельной за этот месяц (30-е следующего, с переносом с выходных) — сколько придёт.
+      const pay = paymentSchedule(reg, currentMonth())!;
+      const payMorning = new Date(`${isoDay(pay.piece)}T06:00:00Z`);
+      const b3 = sent.length;
+      expect(await tg.tick(payMorning)).toBe(1);
+      const payMsg0 = sent.slice(b3).find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;
+      expect(payMsg0.body.text).toContain('Сегодня срок выплаты');
+      expect(payMsg0.body.text).toContain('сдельная часть ≈');
+      expect(await tg.tick(payMorning)).toBe(0);
+      await text(701, '📊 Итог месяца');
+      expect(lastText()).toContain('💸 оклад до');
       await click(701, 'n:m:off');
       expect((await pool.query(`select monthly_on from users where id = $1`, [userId])).rows[0].monthly_on).toBe(false);
 

@@ -5,7 +5,7 @@ import { and, desc, eq, gt, isNotNull, lt, ne, or, isNull } from 'drizzle-orm';
 import { calculateMonth } from '../src/calc/engine';
 import { type FlightForm, type FlightTotals, parseQuickLine, summarizeFlights } from '../src/calc/flights';
 import { type Outlook, monthOutlook } from '../src/calc/outlook';
-import { workingDays } from '../src/calc/paydates';
+import { isoDay, paymentSchedule, workingDays } from '../src/calc/paydates';
 import type { MonthResult, Regulation, Settings } from '../src/calc/types';
 import { DEFAULT_SETTINGS } from '../src/calc/types';
 import { type AppState, sanitize, syncFlightsToPeriod, toMonthInput } from '../src/state';
@@ -308,4 +308,21 @@ export async function claimMonthly(db: DB, now = new Date()) {
     .where(and(isNotNull(users.telegramId), eq(users.monthlyOn, true), or(isNull(users.monthlySent), ne(users.monthlySent, prev))))
     .returning(userCols);
   return rows.map((u) => ({ ...u, month: prev }));
+}
+
+/** День выплаты (оклад к 15-му, сдельная к 30-му за прошлый месяц) с 10:00 — напоминание один раз. */
+export async function claimPayday(db: DB, reg: Regulation, now = new Date()) {
+  if (hourIn(now) < 10) return [];
+  const day = today(now);
+  const month = shiftMonth(day.slice(0, 7), -1);
+  const s = paymentSchedule(reg, month);
+  if (!s) return [];
+  const kinds = [...(isoDay(s.salary) === day ? (['salary'] as const) : []), ...(isoDay(s.piece) === day ? (['piece'] as const) : [])];
+  if (!kinds.length) return [];
+  const rows = await db
+    .update(users)
+    .set({ paySent: day })
+    .where(and(isNotNull(users.telegramId), eq(users.monthlyOn, true), or(isNull(users.paySent), ne(users.paySent, day))))
+    .returning(userCols);
+  return rows.map((u) => ({ ...u, month, kinds: [...kinds] as ('salary' | 'piece')[] }));
 }
