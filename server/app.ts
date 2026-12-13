@@ -33,6 +33,7 @@ import { renderReport } from './report';
 import { monthKey, stateSchema, totalsOf } from './monthstate';
 import { months, orders, otpReports, payslips, profiles, proRequests, users } from './schema';
 import { sanitizeOtp } from '../src/calc/otp';
+import { calendarFeed, calendarLinks } from './calendar';
 
 export interface AppOptions {
   db: DB;
@@ -385,6 +386,29 @@ export function createApp(opts: AppOptions) {
     const r = await referralOf(db, u.id);
     const bot = opts.telegram?.username() ?? null;
     return c.json({ ...r, bonusDays: REF_BONUS_DAYS, url: `${siteUrl(c)}/?ref=${r.code}`, botUrl: bot ? `https://t.me/${bot}?start=ref_${r.code}` : null });
+  });
+
+  // ---------- календарь рейсов ----------
+
+  app.get('/api/calendar', async (c) => {
+    const u = requireActive(c);
+    return c.json(await calendarLinks(db, u.id, siteUrl(c)));
+  });
+  /** Новая ссылка: старая перестаёт работать (если ею поделились случайно). */
+  app.post('/api/calendar/reset', async (c) => {
+    const u = requireActive(c);
+    return c.json(await calendarLinks(db, u.id, siteUrl(c), true));
+  });
+  app.get('/cal/:file', async (c) => {
+    const m = /^(.+)\.ics$/.exec(c.req.param('file'));
+    const ics = m ? await calendarFeed(db, admins, m[1], new URL(siteUrl(c)).hostname) : null;
+    if (!ics) return c.text('Ссылка на календарь недействительна', 404);
+    return c.body(ics, 200, {
+      'content-type': 'text/calendar; charset=utf-8',
+      'content-disposition': 'inline; filename="crewpay.ics"',
+      'cache-control': 'private, max-age=300',
+      'x-robots-tag': 'noindex',
+    });
   });
 
   // ---------- онлайн-оплата ----------

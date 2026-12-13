@@ -16,6 +16,10 @@ export interface FlightForm {
   duty: string;
   /** Перелёт пассажиром (Dead Head): идёт в DH, а не в налёт. */
   dh: boolean;
+  /** Плановое время вылета по местному времени «14:05» (из ростера) — для календаря. */
+  dep?: string;
+  /** Часовой пояс аэропорта вылета, часы от UTC. */
+  depTz?: number;
 }
 
 export interface FlightIssue {

@@ -16,7 +16,7 @@ import {
   summarizeFlights,
   validRoute,
 } from './calc/flights';
-import { type Account, ApiError, type Referral, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest, type TelegramLink } from './api';
+import { type Account, ApiError, type CalendarLinks, type Referral, type ServerProfile, type UploadedPayslip, api, type Plan, type PlanInfo, type PayOrder, type PayProvider, type ProRequest, type TelegramLink } from './api';
 import type { Category, MonthResult, Regulation, ResolvedPosition } from './calc/types';
 import {
   type AppState,
@@ -2275,7 +2275,7 @@ function addRosterFlights(root: HTMLElement, items: RosterFlight[]) {
   draftHint = '';
   addFlightsUndoable(
     root,
-    fresh.map((f) => ({ date: f.date, route: `${f.from}-${f.to}`, block: formatDuration(f.blockMin), night: f.nightMin ? formatDuration(f.nightMin) : '', duty: '', dh: false })),
+    fresh.map((f) => ({ date: f.date, route: `${f.from}-${f.to}`, block: formatDuration(f.blockMin), night: f.nightMin ? formatDuration(f.nightMin) : '', duty: '', dh: false, dep: f.dep, depTz: f.depTz })),
     `Из ростера: ${fresh.length} ${plural(fresh.length, 'рейс', 'рейса', 'рейсов')}`,
   );
 }
@@ -2775,9 +2775,14 @@ function bindFlights(root: HTMLElement) {
   list?.addEventListener('input', (e) => {
     const el = e.target as HTMLInputElement;
     const f = findFlight(el);
-    const field = el.dataset.f as keyof FlightForm | undefined;
-    if (!f || !field || field === 'id' || field === 'dh') return;
+    const field = el.dataset.f as 'date' | 'route' | 'block' | 'night' | 'duty' | undefined;
+    if (!f || !field || !['date', 'route', 'block', 'night', 'duty'].includes(field)) return;
     f[field] = el.value;
+    // Дату или маршрут исправили вручную — время вылета из ростера к рейсу больше не относится.
+    if (field === 'date' || field === 'route') {
+      delete f.dep;
+      delete f.depTz;
+    }
     commitFlights(root, false);
   });
   list?.addEventListener('focusin', () => document.body.classList.add('typing'));
@@ -3274,6 +3279,59 @@ function bindInvite(root: HTMLElement) {
     .catch(() => card.remove());
 }
 
+// ---------- календарь рейсов ----------
+
+let calendar: CalendarLinks | null = null;
+
+function calendarCardBody(): string {
+  if (!calendar) return '<p class="muted small">Загружаю ссылку…</p>';
+  return `
+    <p class="muted small">Рейсы из журнала сами появятся в календаре телефона и будут обновляться. У рейсов из ростера — время вылета и напоминание за 3 часа, остальные — на весь день.</p>
+    <div class="row-actions">
+      <a class="btn primary" href="${esc(calendar.webcal)}">${icon('calendar')}iPhone / Mac</a>
+      <a class="btn" href="${esc(calendar.google)}" target="_blank" rel="noopener">${icon('arrowUpRight')}Google Календарь</a>
+    </div>
+    <div class="row-actions">
+      <button class="btn ghost" data-action="cal-copy">${icon('copy')}Скопировать ссылку</button>
+      <button class="btn ghost" data-action="cal-reset">${icon('refresh')}Новая ссылка</button>
+    </div>
+    <p class="field-hint">Ссылка личная — не пересылайте её. Если отправили по ошибке, нажмите «Новая ссылка»: старая перестанет работать.</p>`;
+}
+
+function bindCalendar(root: HTMLElement) {
+  const card = $('#calendar-card', root);
+  if (!card) return;
+  const fill = () => {
+    $('.calendar-body', card)!.innerHTML = calendarCardBody();
+    $('[data-action=cal-copy]', card)?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(calendar!.url);
+        toast('Ссылка скопирована');
+      } catch {
+        toast(calendar!.url);
+      }
+    });
+    $('[data-action=cal-reset]', card)?.addEventListener('click', async () => {
+      if (!(await ask('Старая ссылка перестанет работать — календарь, подписанный по ней, надо будет подключить заново.', 'Сменить ссылку', true))) return;
+      try {
+        calendar = await api.calendarReset();
+        fill();
+        toast('Новая ссылка готова');
+      } catch {
+        toast('Не удалось — нет связи с сервером');
+      }
+    });
+  };
+  if (calendar) return fill();
+  api
+    .calendar()
+    .then((r) => {
+      calendar = r;
+      if (card.isConnected) fill();
+    })
+    .catch(() => card.remove());
+}
+
 async function registerWithPow(body: { email: string; password: string; name: string; website: string; accept: boolean }, retry = true): Promise<void> {
   const job = startPow();
   const captcha = await job.promise;
@@ -3742,6 +3800,7 @@ function renderGate(root: HTMLElement) {
     }
     account = null;
     referral = null;
+    calendar = null;
     plan = null;
     proRequest = null;
     access = 'guest';
@@ -4161,6 +4220,14 @@ function renderProfile(root: HTMLElement) {
           : ''
       }
       ${
+        account && serverUp && isPro()
+          ? `<div class="card" id="calendar-card">
+        <div class="card-head">${icon('calendar')}<h2>Календарь рейсов</h2></div>
+        <div class="calendar-body">${calendarCardBody()}</div>
+      </div>`
+          : ''
+      }
+      ${
         account && serverUp
           ? `<div class="card invite-card" id="invite-card">
         <div class="card-head">${icon('sparkle')}<h2>Пригласить коллег</h2></div>
@@ -4230,6 +4297,7 @@ function renderProfile(root: HTMLElement) {
   $('[data-goto=settings]', root)?.addEventListener('click', () => go('settings'));
   bindPasswordChange(root);
   bindInvite(root);
+  bindCalendar(root);
   $('[data-action=tg-link]', root)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
@@ -4268,6 +4336,7 @@ function renderProfile(root: HTMLElement) {
     }
     account = null;
     referral = null;
+    calendar = null;
     plan = null;
     proRequest = null;
     rememberPlan();
@@ -4759,7 +4828,10 @@ async function refreshFromCloud() {
 async function loadAccount() {
   try {
     const me = await api.me();
-    if (account?.id !== me.user.id) referral = null;
+    if (account?.id !== me.user.id) {
+      referral = null;
+      calendar = null;
+    }
     account = me.user;
     plan = me.plan;
     proRequest = me.request;
@@ -4814,6 +4886,7 @@ async function loadAccount() {
     if (!(e instanceof ApiError && e.status === 401)) console.warn(e);
     account = null;
     referral = null;
+    calendar = null;
     plan = null;
     proRequest = null;
     if (e instanceof ApiError && e.status === 401) {

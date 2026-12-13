@@ -32,6 +32,7 @@ import {
   userFlights,
   viewMonth,
 } from './bot-service';
+import { calendarLinks } from './calendar';
 import type { DB } from './db';
 import { PayslipError, storePayslip } from './payslips';
 import { renderReport } from './report';
@@ -266,6 +267,29 @@ export function createTelegram(o: TelegramOptions) {
     await ctx.reply(v.text, { parse_mode: 'HTML', reply_markup: v.kb, link_preview_options: { is_disabled: true } });
   });
 
+  // ---------- календарь рейсов ----------
+
+  bot.command(['calendar', 'cal'], async (ctx) => {
+    const u = await who(ctx);
+    if (!u || !(await requirePro(ctx, u, '📅 Календарь рейсов'))) return;
+    const l = await calendarLinks(o.db, u.id, site);
+    await ctx.reply(
+      [
+        '📅 <b>Календарь рейсов</b>',
+        '',
+        'Рейсы из журнала сами появятся в календаре телефона и будут обновляться. У рейсов из ростера — время вылета и напоминание за 3 часа.',
+        '',
+        '<b>iPhone:</b> Настройки → Приложения → Календарь → Учётные записи календаря → Добавить учётную запись → Другое → «Добавить подписной календарь» — вставьте ссылку:',
+        `<code>${l.url}</code>`,
+        '',
+        '<b>Android / Google:</b> кнопка ниже.',
+        '',
+        'Ссылка личная — не пересылайте её. Сменить ссылку можно на сайте в профиле.',
+      ].join('\n'),
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url('📅 Google Календарь', l.google), link_preview_options: { is_disabled: true } },
+    );
+  });
+
   /** Приглашённый получил доступ → пригласившему сообщение о бонусе. */
   async function notifyReferral(referrer: { telegramId: number | null; until: Date } | null) {
     if (!referrer?.telegramId) return;
@@ -287,7 +311,7 @@ export function createTelegram(o: TelegramOptions) {
       `${BTN.pdf} — оформленный отчёт`,
       'Пришлите PDF расчётного листка — бот его распознает и сверит.',
       '/settings — напоминание о рейсе вечером и итог месяца 1-го числа.',
-      `/pro — подписка и оплата (Payme, Click) · /invite — пригласить коллег, +${REF_BONUS_DAYS} дней Pro обоим.`,
+      `/calendar — рейсы в календарь телефона · /pro — подписка и оплата (Payme, Click) · /invite — пригласить коллег, +${REF_BONUS_DAYS} дней Pro обоим.`,
       '',
       'Журнал, расчёт, листки и отчёты целиком — на сайте, это один аккаунт.',
     ].join('\n');
@@ -778,6 +802,7 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'pdf', description: 'PDF-отчёт' },
         { command: 'settings', description: 'Уведомления' },
         { command: 'pro', description: 'Подписка Pro' },
+        { command: 'calendar', description: 'Рейсы в календарь телефона' },
         { command: 'invite', description: 'Пригласить коллег' },
         { command: 'help', description: 'Как пользоваться' },
       ]);

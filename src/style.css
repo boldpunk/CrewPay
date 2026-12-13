@@ -936,6 +936,11 @@ select {
   border-color: var(--primary);
 }
 
+a.btn {
+  text-decoration: none;
+  color: var(--ink);
+}
+
 .btn.small {
   min-height: 36px;
   padding: 6px 14px;

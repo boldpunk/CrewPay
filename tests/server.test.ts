@@ -332,6 +332,39 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     expect(text).toContain('9:04');
   });
 
+  it('календарь рейсов: секретная ссылка, время вылета из ростера, смена ссылки', async () => {
+    const ym = new Date().toISOString().slice(0, 7);
+    const withFlights = {
+      ...state,
+      periods: [
+        {
+          ...state.periods[0],
+          flights: [
+            { id: 'c1', date: `${ym}-05`, route: 'TAS-DXB', block: '3:30', night: '', duty: '', dh: false, dep: '14:05', depTz: 5 },
+            { id: 'c2', date: `${ym}-06`, route: 'DXB-TAS', block: '3:00', night: '', duty: '', dh: false },
+          ],
+        },
+      ],
+    };
+    expect((await call(`/api/months/${ym}`, { method: 'PUT', json: { state: withFlights, payslipId: null } })).status).toBe(200);
+    const links = await (await call('/api/calendar')).json();
+    expect(links.url).toMatch(/\/cal\/[A-Za-z0-9_-]{32}\.ics$/);
+    expect(links.webcal.startsWith('webcal:')).toBe(true);
+    expect(links.google).toContain('calendar.google.com');
+    expect((await (await call('/api/calendar')).json()).url).toBe(links.url);
+    const path = new URL(links.url).pathname;
+    const feed = await app.request(path);
+    expect(feed.status).toBe(200);
+    expect(feed.headers.get('content-type')).toContain('text/calendar');
+    const ics = await feed.text();
+    expect(ics).toContain(`DTSTART:${ym.replace('-', '')}05T090500Z`);
+    expect(ics).toContain('SUMMARY:✈ DXB-TAS');
+    const fresh = await (await call('/api/calendar/reset', { method: 'POST' })).json();
+    expect(fresh.url).not.toBe(links.url);
+    expect((await app.request(path)).status).toBe(404);
+    expect((await app.request('/cal/nope.ics')).status).toBe(404);
+  });
+
   it('чужие данные недоступны', async () => {
     cookie = '';
     const r = await register({ email: 'other@example.com', password: 'other password' });
@@ -914,6 +947,10 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       await pool.query(`update orders set status = 'paid' where id = $1`, [order.id]);
       await tg.notifyPaid(order.id);
       expect(lastText()).toContain(`Оплата получена — заказ №${order.id}`);
+
+      // Календарь: ссылка подписки и кнопка Google.
+      await text(701, '/calendar');
+      expect(lastText()).toMatch(/crewpay\.test\/cal\/[A-Za-z0-9_-]{32}\.ics/);
 
       // Приглашение: ссылка; незнакомец по ссылке t.me/…?start=ref_… получает кнопку регистрации.
       await text(701, '/invite');

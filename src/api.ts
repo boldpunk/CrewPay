@@ -119,6 +119,12 @@ export interface PayslipSummary {
   createdAt: string;
 }
 
+export interface CalendarLinks {
+  url: string;
+  webcal: string;
+  google: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -176,6 +182,8 @@ export const api = {
   regulation: () => req<unknown>('api/regulation', { cache: 'no-store' }),
   challenge: () => req<PowChallenge>('api/auth/challenge', { cache: 'no-store' }),
   referral: () => req<Referral>('api/referral', { cache: 'no-store' }),
+  calendar: () => req<CalendarLinks>('api/calendar', { cache: 'no-store' }),
+  calendarReset: () => req<CalendarLinks>('api/calendar/reset', { method: 'POST' }),
   register: (body: { email: string; password: string; name: string; captcha: PowSolution; website: string; accept: boolean; ref?: string }) =>
     req<{ user: Account; plan: Plan }>('api/auth/register', { method: 'POST', json: body }),
   login: (email: string, password: string) => req<{ user: Account }>('api/auth/login', { method: 'POST', json: { email, password } }),

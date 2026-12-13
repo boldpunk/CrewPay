@@ -37,6 +37,8 @@ export const users = pgTable('users', {
   referredBy: uuid('referred_by'),
   /** Бонус за приглашение уже начислен (обоим). */
   refRewarded: boolean('ref_rewarded').notNull().default(false),
+  /** Секрет ссылки на календарь рейсов /cal/<токен>.ics. */
+  calToken: text('cal_token').unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -267,6 +269,8 @@ alter table users add column if not exists ref_code text;
 create unique index if not exists users_ref_code_key on users(ref_code);
 alter table users add column if not exists referred_by uuid references users(id) on delete set null;
 alter table users add column if not exists ref_rewarded boolean not null default false;
+alter table users add column if not exists cal_token text;
+create unique index if not exists users_cal_token_idx on users(cal_token);
 create table if not exists telegram_links (
   code text primary key,
   user_id uuid not null references users(id) on delete cascade,

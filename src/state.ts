@@ -147,6 +147,9 @@ export function sanitize(reg: Regulation, s: Partial<AppState>): AppState {
             night: String(f.night ?? ''),
             duty: String(f.duty ?? ''),
             dh: Boolean(f.dh),
+            ...(typeof f.dep === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(f.dep) && typeof f.depTz === 'number' && Math.abs(f.depTz) <= 14
+              ? { dep: f.dep, depTz: f.depTz }
+              : {}),
           }))
       : [];
     return merged;

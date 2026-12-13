@@ -29,6 +29,8 @@ export const periodSchema = z
             night: z.string().max(10),
             duty: z.string().max(10),
             dh: z.boolean(),
+            dep: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+            depTz: z.number().min(-12).max(14).optional(),
           })
           .strict(),
       )
