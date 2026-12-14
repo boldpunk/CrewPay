@@ -1,6 +1,6 @@
 import './style.css';
 import { availableAircraft, calculateMonth, findPosition, positionsFor, statusesFor } from './calc/engine';
-import { coef, hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
+import { hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
 import { monthOutlook } from './calc/outlook';
 import { homeBase as homeBaseOf, nextLikely } from './calc/suggest';
 import { type RosterFlight, parseRoster } from './calc/roster';
@@ -49,7 +49,7 @@ import { haptic, loadTelegram, setTelegram, telegramApp } from './tgapp';
 import { type OtpCtx, otpCount, otpSync, otpUnsynced, renderOtp } from './otpview';
 import { CENTRUM_AIRPORTS, cityOf, isCentrum, matchAirport } from './airports';
 
-type View = 'calc' | 'flights' | 'history' | 'reference' | 'profile' | 'settings' | 'pro' | 'legal' | 'otp';
+type View = 'calc' | 'flights' | 'history' | 'profile' | 'settings' | 'pro' | 'legal' | 'otp';
 /** guest — не вошёл; pending — ждёт администратора; blocked — доступ закрыт; offline — нет связи и нет сохранённого доступа. */
 type Access = 'guest' | 'pending' | 'blocked' | 'active' | 'offline';
 
@@ -361,7 +361,6 @@ const TABS: [View, string, string][] = [
   ['calc', 'Расчёт', 'calc'],
   ['flights', 'Рейсы', 'plane'],
   ['history', 'История', 'history'],
-  ['reference', 'Справочник', 'book'],
   ['profile', 'Профиль', 'user'],
   ['settings', 'Настройки', 'sliders'],
 ];
@@ -371,7 +370,7 @@ const MOBILE_TABS = TABS.filter(([id]) => id !== 'settings');
 const OTP_TAB: [View, string, string] = ['otp', 'OTP', 'receipt'];
 const withOtp = (tabs: [View, string, string][]) => {
   if (!showOtp()) return tabs;
-  const i = tabs.findIndex(([id]) => id === 'reference');
+  const i = tabs.findIndex(([id]) => id === 'profile' || id === 'settings');
   return [...tabs.slice(0, i), OTP_TAB, ...tabs.slice(i)];
 };
 
@@ -476,7 +475,6 @@ function renderView() {
   if (telegramApp()) return renderQuick(root);
   if (view === 'calc') renderCalc(root);
   else if (view === 'flights') renderFlights(root);
-  else if (view === 'reference') renderReference(root);
   else if (view === 'history') renderHistory(root);
   else if (view === 'profile') renderProfile(root);
   else if (view === 'pro') renderPro(root);
@@ -567,7 +565,6 @@ function field(
           name="${name}" data-kind="${kind}" value="${esc(value)}" placeholder="${esc(opts.placeholder ?? '0')}" />
         ${opts.suffix ? `<span class="suffix">${opts.suffix}</span>` : ''}
       </div>
-      ${opts.hint ? `<span class="field-hint">${opts.hint}</span>` : ''}
     </div>`;
 }
 
@@ -578,6 +575,14 @@ function prettyMoney(raw: string): string {
 
 function renderCalc(root: HTMLElement) {
   document.body.classList.remove('typing');
+  if (!isPro()) {
+    root.innerHTML = `
+      <section class="page">
+        <div class="page-head"><h1>Расчёт</h1></div>
+        ${proGate('Калькулятор налёта и зарплаты — в CrewPay Pro', 'Введите налёт и должность — CrewPay посчитает, сколько придёт на руки, и сверит с расчётным листком.')}
+      </section>`;
+    return;
+  }
   const p = period();
   const position = findPosition(reg, p.category, p.positionId);
   const avail = availableAircraft(reg, position);
@@ -623,7 +628,6 @@ function renderCalc(root: HTMLElement) {
                 </div>`
               : ''
           }
-          <p class="field-hint">Отпуск и больничный уменьшают оклад, гарантию и гарантированную ночь. Медосмотр — в «Прочих начислениях».</p>
         </div>
 
         <div class="periods" role="tablist" aria-label="Периоды">
@@ -636,7 +640,7 @@ function renderCalc(root: HTMLElement) {
                   )
                   .join('') +
                 `<button class="chip ghost danger" data-action="remove-period">${icon('trash')}Удалить период ${state.active + 1}</button>`
-              : `<button class="chip ghost" data-action="add-period" title="П. 2.15">${icon('split')}Перевод на другую должность в этом месяце</button>`
+              : `<button class="chip ghost" data-action="add-period">${icon('split')}Перевод на другую должность в этом месяце</button>`
           }
         </div>
 
@@ -684,7 +688,7 @@ function renderCalc(root: HTMLElement) {
                 ${statuses
                   .map(
                     (s) =>
-                      `<option value="${esc(s.id)}"${s.id === p.statusId ? ' selected' : ''}>${esc(s.label)}${s.ref ? ` — ${esc(s.ref)}` : ''}</option>`,
+                      `<option value="${esc(s.id)}"${s.id === p.statusId ? ' selected' : ''}>${esc(s.label)}</option>`,
                   )
                   .join('')}
               </select>
@@ -749,7 +753,7 @@ function renderCalc(root: HTMLElement) {
         </div>
 
         <div class="card">
-          <div class="card-head">${icon('sparkle')}<h2>Прочие начисления</h2><span class="muted small head-note">суммы из листка</span></div>
+          <div class="card-head">${icon('sparkle')}<h2>Прочие начисления</h2></div>
           ${
             state.extras.length
               ? `<div class="extras">
@@ -779,7 +783,6 @@ function renderCalc(root: HTMLElement) {
 
         <div class="form-actions">
           <button class="btn ghost" data-action="new-month">${icon('refresh')}Следующий месяц</button>
-          <span class="muted small">Сохраняется на этом устройстве</span>
         </div>
       </section>
 
@@ -1369,8 +1372,7 @@ function renderResult() {
           <li class="line ${l.part}">
             <span class="line-icon">${icon(lineIcon(l.title))}</span>
             <div class="line-main">
-              <div class="line-title">${esc(l.title)} <span class="ref">${esc(l.ref)}</span></div>
-              <div class="line-formula">${esc(l.formula)}</div>
+              <div class="line-title">${esc(l.title)}</div>
             </div>
             <div class="line-amount">${l.part === 'info' ? '—' : money(l.amount)}</div>
           </li>`,
@@ -1384,19 +1386,11 @@ function renderResult() {
       (x) => `
       <li class="line extra">
         <span class="line-icon">${icon('sparkle')}</span>
-        <div class="line-main"><div class="line-title">${esc(x.title)} <span class="ref">из листка</span></div></div>
+        <div class="line-main"><div class="line-title">${esc(x.title)}</div></div>
         <div class="line-amount">${money(x.amount)}</div>
       </li>`,
     )
     .join('');
-
-  const hints = result.periods.flatMap((pr, i) =>
-    pr.hints.filter((h) => h.hours > 0).map(
-      (h) =>
-        `<span class="hint-chip">${icon('clock')}${multi ? `П${i + 1}: ` : ''}${esc(h.label)} <b>${fmtHours(h.hours)} ч</b></span>`,
-    ),
-  );
-  const notes = result.periods.flatMap((pr) => pr.notes);
 
   const recon = ok ? currentRecon() : [];
   const reconBad = recon.filter((r) => !r.ok).length;
@@ -1465,7 +1459,6 @@ function renderResult() {
         <div><dt>Начислено</dt><dd>${ok ? money(result.total) : '—'}</dd></div>
         <div><dt>НДФЛ ${num(reg.constants.incomeTaxRate * 100)} %</dt><dd>${ok ? `−${money(result.tax)}` : '—'}</dd></div>
       </dl>
-      ${ok ? `<div class="hero-note">в т. ч. ИНПС ${money(result.inps)} сум</div>` : ''}
       ${
         ok && recon.length
           ? `<div class="hero-check ${reconBad ? 'bad' : 'good'}">${icon(reconBad ? 'alert' : 'check')}${
@@ -1489,7 +1482,6 @@ function renderResult() {
 
     ${split}
     ${ok ? gauge() : ''}
-    ${ok && hints.length ? `<div class="hints">${hints.join('')}</div>` : ''}
 
     ${
       ok && (lineRows || extraRows)
@@ -1511,7 +1503,6 @@ function renderResult() {
 
     ${reconCard}
 
-    ${ok && notes.length ? `<ul class="notes">${notes.map((n) => `<li>${icon('info')}<span>${esc(n)}</span></li>`).join('')}</ul>` : ''}
 
     ${
       schedule
@@ -1520,7 +1511,6 @@ function renderResult() {
       <div class="card-head">${icon('calendar')}<h2>Сроки выплат</h2></div>
       <div class="paydate"><span>Оклад</span><b>до ${esc(formatDate(schedule.salary))}</b></div>
       <div class="paydate"><span>Сдельная часть</span><b>до ${esc(formatDate(schedule.piece))}</b></div>
-      <p class="field-hint">Если день выплаты выходной — перенос на канун (раздел 4).</p>
     </div>`
         : ''
     }
@@ -1789,7 +1779,7 @@ function newFlightForm(): string {
   if (picker && !d.from) d.from = lastArrival() ?? 'TAS';
   const { min, max } = monthBounds(state.month);
   const airports = [...new Set([...routeMemory().keys()].flatMap((r) => r.split('-')).concat(myAirports, CENTRUM_AIRPORTS.map((a) => a.code)))].sort();
-  const timeField = (id: 'block' | 'night' | 'duty', label: string, ic: string, ph: string, hint: string) => `
+  const timeField = (id: 'block' | 'night' | 'duty', label: string, ic: string, ph: string) => `
     <div class="nf-field nf-time" data-swipe="${id}">
       <label class="nf-label" for="nf-${id}">${icon(ic)}${label}</label>
       <div class="nf-stepper">
@@ -1797,7 +1787,6 @@ function newFlightForm(): string {
         <input id="nf-${id}" type="text" inputmode="numeric" autocomplete="off" value="${esc(d[id])}" placeholder="${ph}" data-nf="${id}" />
         <button type="button" class="nf-step" data-step="5" data-for="${id}" aria-label="${label}: плюс 5 минут">+</button>
       </div>
-      <span class="nf-hint">${hint} · свайп ← →</span>
     </div>`;
   // Быстрый выбор: дни и недавние маршруты — одно нажатие вместо набора.
   const todayIso = localIso(new Date());
@@ -1810,7 +1799,7 @@ function newFlightForm(): string {
   const pairs = routePairs();
   return `
     <form class="card new-flight" id="nf-form" autocomplete="off" novalidate>
-      <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><span class="muted small head-note nf-keys">Tab — следующее поле, Enter — добавить</span><button type="button" class="btn small ghost nf-roster" data-roster title="Рейсы со скриншотов расписания Meridian Crew">${icon('upload')}Ростер</button></div>
+      <div class="card-head">${icon('plus')}<h2>Новый рейс</h2><button type="button" class="btn small ghost nf-roster" data-roster title="Рейсы со скриншотов расписания Meridian Crew">${icon('upload')}Ростер</button></div>
       ${pendingBanner()}
       ${
         recent.length || dayChips.length
@@ -1858,9 +1847,9 @@ function newFlightForm(): string {
           </label>
         </div>
         <div class="nf-times">
-          ${timeField('block', 'Полётное', 'clock', '6:00', 'обязательно')}
-          ${timeField('night', 'Ночные', 'moon', '0:00', 'из полётного')}
-          ${timeField('duty', 'Рабочее', 'briefcase', '0:00', 'справочно')}
+          ${timeField('block', 'Полётное', 'clock', '6:00')}
+          ${timeField('night', 'Ночные', 'moon', '0:00')}
+          ${timeField('duty', 'Рабочее', 'briefcase', '0:00')}
         </div>
       </div>
       <datalist id="known-airports">${airports.map((a) => `<option value="${a}">${esc(cityOf(a))}</option>`).join('')}</datalist>
@@ -1878,7 +1867,6 @@ function newFlightForm(): string {
         <summary>${icon('copy')}Вставить списком</summary>
         <textarea id="paste-input" rows="4" spellcheck="false" placeholder="05.08 TAS-DXB 6:00 3:02 9:42&#10;06.08 DXB-TAS 3:04 0:00 5:10&#10;10.08 DH IST-TAS 5:05"></textarea>
         <div class="paste-row">
-          <span class="field-hint">Строка: дата, маршрут, полётное, ночные, рабочее. DH — перелёт пассажиром.</span>
           <button type="button" class="btn small" id="paste-add">${icon('plus')}Добавить все</button>
         </div>
       </details>
@@ -2141,7 +2129,7 @@ function renderFlights(root: HTMLElement) {
       <section class="page flights-page">
         <div class="page-head">
           <h1>Рейсы</h1>
-          <p class="muted">Вводите каждый рейс — налёт, ночные и праздничные часы месяца посчитаются сами и попадут в расчёт.</p>
+          
         </div>
         ${proGate(
           'Журнал рейсов — в CrewPay Pro',
@@ -2164,7 +2152,7 @@ function renderFlights(root: HTMLElement) {
     <section class="page flights-page">
       <div class="page-head">
         <h1>Рейсы</h1>
-        <p class="muted">Вводите каждый рейс — налёт, ночные и праздничные часы месяца посчитаются сами и попадут в расчёт.</p>
+        
       </div>
 
       <div class="card">
@@ -2368,7 +2356,6 @@ async function importRoster(root: HTMLElement, files: File[]) {
       </label>`;
   });
   body.innerHTML = `
-    <p class="muted small">Время — плановое из ростера, ночные — 22:00–06:00 по Ташкенту. Будущие рейсы не отмечены: добавьте их после полёта или отметьте сами.</p>
     <div class="roster-list">${rows.join('')}</div>
     <button type="button" class="btn primary roster-add" data-roster-add></button>`;
   const addBtn = body.querySelector<HTMLButtonElement>('[data-roster-add]')!;
@@ -2642,6 +2629,11 @@ function otpCtx(): OtpCtx {
 
 function renderQuick(root: HTMLElement) {
   document.body.classList.remove('typing');
+  if (!isPro()) {
+    root.innerHTML = `<section class="page quick">${proGate('Журнал рейсов и расчёт — в CrewPay Pro', 'Рейс за пару нажатий, налёт и сумма к выплате за месяц — сразу в Telegram.')}</section>`;
+    syncTelegramChrome();
+    return;
+  }
   const p = period();
   const t = summarizeFlights(reg, state.month, p.flights);
   const recent = [...p.flights].filter((f) => f.route || f.block).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
@@ -2663,7 +2655,7 @@ function renderQuick(root: HTMLElement) {
       ${
         recent.length
           ? `<div class="card">
-        <div class="card-head">${icon('plane')}<h2>Последние рейсы</h2><span class="muted small head-note">свайп ← удалить</span></div>
+        <div class="card-head">${icon('plane')}<h2>Последние рейсы</h2></div>
         <ul class="quick-list" id="flight-list">${recent
           .map(
             (f) => `<li class="flight quick-flight${f.dh ? ' is-dh' : ''}" data-id="${esc(f.id)}">
@@ -3115,11 +3107,13 @@ function renderHistory(root: HTMLElement) {
 // ---------- подписка ----------
 
 const PRO_FEATURES: [string, string, string][] = [
+  ['calc', 'Калькулятор налёта и зарплаты', 'оклад, сдельная часть, ночные и праздничные — сколько придёт на руки'],
   ['plane', 'Журнал рейсов', 'каждый рейс отдельно — налёт, ночные, праздничные часы и Dead Head считаются сами до минуты'],
   ['receipt', 'Расчётные листки', 'загрузите PDF — месяц, часы и суммы заполнятся сами, каждая строка будет сверена'],
-  ['download', 'PDF-отчёт', 'оформленный расчёт с формулами и сверкой — сохранить или отправить'],
+  ['download', 'PDF-отчёт', 'оформленный расчёт — сохранить или отправить'],
+  ['calendar', 'Календарь и отчёт OTP', 'рейсы в календаре телефона, бланк OTP без бумаги'],
 ];
-const FREE_FEATURES = ['Калькулятор налёта и зарплаты', 'История месяцев в облаке', 'Справочник ставок'];
+const FREE_FEATURES = ['История сохранённых месяцев', 'Профиль и бот в Telegram'];
 
 const proTag = () => `<span class="pro-tag">${icon('crown')}Pro</span>`;
 
@@ -4255,7 +4249,7 @@ function renderProfile(root: HTMLElement) {
         <div class="card-head">${icon('wallet')}<h2>Мои оклады</h2></div>
         ${
           mySalaries
-            ? `<ul class="kv">${mySalaries}</ul><p class="field-hint">Подставляются сами при выборе должности.</p>`
+            ? `<ul class="kv">${mySalaries}</ul>`
             : '<p class="muted small">Введите оклад в расчёте — он запомнится для этой должности.</p>'
         }
       </div>
@@ -4417,98 +4411,6 @@ function applyBackup(b: Backup) {
   applyTheme();
   renderShell();
 }
-
-// ---------- reference ----------
-
-function coefCell(k: number | null) {
-  return k === null ? '<span class="dash">—</span>' : coef(k);
-}
-
-function renderReference(root: HTMLElement) {
-  const c = reg.constants;
-  const acHead = reg.aircraft.map((a) => `<th>${esc(a)}</th>`).join('');
-  root.innerHTML = `
-    <section class="page ref">
-      <div class="page-head">
-        <h1>Справочник</h1>
-        <p class="muted">Ставки и коэффициенты, по которым идёт расчёт. Прочерк — сочетание недоступно.
-          Значения справочные и могут отличаться от действующих — сверяйтесь с документами работодателя. Не распространяйте их за пределами сервиса.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-head">${icon('plane')}<h2>Пилоты · гарантия</h2><span class="muted small head-note">ставка ${money(reg.pilot.defaultRate)}</span></div>
-        <div class="table-scroll">
-          <table class="ref-table">
-            <thead>
-              <tr><th rowspan="2">Должность</th><th rowspan="2">Часы <span class="ref">2.9</span></th><th colspan="${reg.aircraft.length}">Коэф. гарантии <span class="ref">2-1</span></th></tr>
-              <tr>${acHead}</tr>
-            </thead>
-            <tbody>
-              ${reg.pilot.guaranteed
-                .map((g) => {
-                  const special = (g.guaranteedHoursAc ?? []).map((x, i) => (x != null ? `${num(x)} (${esc(reg.aircraft[i])})` : '')).filter(Boolean);
-                  return `<tr><td>${esc(g.label)}</td><td>${num(g.guaranteedHours)}${special.length ? `<br /><span class="muted small">${special.join(', ')}</span>` : ''}</td>${g.k1.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-        <p class="muted small">Гарантированное ночное время — ${num(c.guaranteedNightHours)} ч для всех (× ${num(c.nightMultiplier)} к коэф. 2-1), сверх него — по фактическим ночным часам (п. 2.8.1, 2.12).</p>
-        <div class="table-scroll">
-          <table class="ref-table">
-            <thead>
-              <tr><th rowspan="2">Должность</th><th colspan="${reg.aircraft.length}">Сверх гарантии <span class="ref">2-2</span></th></tr>
-              <tr>${acHead}</tr>
-            </thead>
-            <tbody>
-              ${reg.pilot.guaranteed
-                .map((g) => `<tr><td>${esc(g.label)}</td>${g.k5.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr>`)
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">${icon('clock')}<h2>Пилоты · гарантия ${num(reg.pilot.normative.normHours)} ч</h2></div>
-        <p class="muted small">${reg.pilot.normative.positions.map((p) => esc(p.label)).join(', ')}.</p>
-        <div class="table-scroll">
-          <table class="ref-table">
-            <thead><tr><th>Коэффициент <span class="ref">2-1</span></th>${acHead}</tr></thead>
-            <tbody><tr><td>за ${num(reg.pilot.normative.normHours)} ч</td>${reg.pilot.normative.k.map((k) => `<td>${coefCell(k)}</td>`).join('')}</tr></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">${icon('crew')}<h2>Бортпроводники</h2><span class="muted small head-note">ставка ${money(reg.cabin.defaultRate)}</span></div>
-        <div class="table-scroll">
-          <table class="ref-table">
-            <thead><tr><th>Должность</th><th>До ${num(c.cabinTier1Hours)} ч <span class="ref">3-1</span></th><th>Свыше ${num(c.cabinTier1Hours)} ч <span class="ref">3-2</span></th></tr></thead>
-            <tbody>${reg.cabin.positions.map((p) => `<tr><td>${esc(p.label)}</td><td>${coef(p.k3)}</td><td>${coef(p.k3over)}</td></tr>`).join('')}</tbody>
-          </table>
-        </div>
-        <p class="muted small">${reg.cabin.includedInSalary.positions.map((p) => esc(p.label)).join(', ')} — налёт до ${reg.cabin.includedInSalary.hours} ч включён в оклад (${esc(reg.cabin.includedInSalary.ref)}).</p>
-      </div>
-
-      <div class="card">
-        <div class="card-head">${icon('sliders')}<h2>Константы</h2></div>
-        <dl class="consts">
-          <dt>${icon('moon')}Ночные</dt><dd>× ${num(c.nightMultiplier)}</dd>
-          <dt>${icon('star')}Праздничные</dt><dd>доплата × ${num(c.holidayExtraMultiplier)} (итого двойная)</dd>
-          <dt>${icon('plane')}Порог пилотов</dt><dd>${num(c.pilotThresholdHours)} ч, × ${num(c.pilotThresholdMultiplier, 1)}</dd>
-          <dt>${icon('crew')}Бортпроводники</dt><dd>ступень ${num(c.cabinTier1Hours)} ч, санитарная норма ${num(c.cabinSanitaryHours)} ч × ${num(c.cabinSanitaryMultiplier, 1)}</dd>
-          <dt>${icon('plane')}Dead Head</dt><dd>${c.deadheadMultiplier > 0 ? `${num(c.deadheadMultiplier * 100)} % часа налёта` : 'не оплачивается'}</dd>
-          <dt>${icon('receipt')}НДФЛ</dt><dd>${num(c.incomeTaxRate * 100)} %, в т. ч. ИНПС ${num(c.inpsRate * 100, 1)} %</dd>
-          <dt>${icon('coin')}МРОТ</dt><dd>${money(c.minimumWage)} сум</dd>
-          <dt>${icon('briefcase')}Фиксированный оклад</dt><dd>${[...reg.pilot.fixedSalary, ...reg.cabin.fixedSalary].map((p) => `${esc(p.label)} (${esc(p.ref ?? '')})`).join(', ')}</dd>
-        </dl>
-        <p class="field-hint">Значения хранятся в regulation.json — администратор меняет их без нового релиза.</p>
-      </div>
-    </section>`;
-}
-
-// ---------- settings ----------
 
 function renderSettings(root: HTMLElement) {
   const s = state.settings;
@@ -5035,6 +4937,14 @@ async function boot() {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-pro], [data-pro-register], [data-pro-login]');
     if (!t) return;
     e.preventDefault();
+    // В Telegram страницы подписки нет — открываем сайт (или /pro в боте).
+    const tg = telegramApp();
+    if (tg) {
+      const url = `${location.origin}/`;
+      if (tg.openLink) tg.openLink(url);
+      else window.open(url, '_blank');
+      return;
+    }
     if (t.hasAttribute('data-pro')) return go('pro');
     authMode = t.hasAttribute('data-pro-register') ? 'register' : 'login';
     go('profile');

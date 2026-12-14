@@ -53,9 +53,9 @@ export function icon(name: keyof typeof P | string, cls = 'icon'): string {
 /** Логотип: монета-кольцо и траектория набора высоты. */
 export function logoMark(size = 32): string {
   return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
-    <rect width="64" height="64" rx="17" fill="var(--logo-bg)"/>
-    <circle cx="30" cy="35" r="15.5" fill="none" stroke="var(--logo-ring)" stroke-width="5.5"/>
-    <path d="M9 50C23 48 37 38 48.5 18.5" fill="none" stroke="var(--logo-path)" stroke-width="5.5" stroke-linecap="round"/>
-    <circle cx="50" cy="16" r="5.5" fill="var(--logo-path)"/>
+    <rect width="64" height="64" rx="16" fill="var(--logo-bg)"/>
+    <path d="M44.5 18.6A19 19 0 1 0 44.5 45.4" fill="none" stroke="var(--logo-ring)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M27 37.5 52 24.5 45 41.5 39.5 36.5Z" fill="var(--logo-path)"/>
+    <path d="M39.5 36.5 52 24.5 35.5 38.8Z" fill="#000" fill-opacity=".22"/>
   </svg>`;
 }

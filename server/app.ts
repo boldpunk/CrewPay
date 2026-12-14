@@ -562,7 +562,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.put('/api/months/:month', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
-    const u = requireActive(c);
+    const u = requirePro(c);
     const month = monthKey.parse(c.req.param('month'));
     const body = z.object({ state: stateSchema, payslipId: z.string().uuid().nullable().optional() }).parse(await c.req.json());
     const reg = await opts.regulation();

@@ -482,8 +482,8 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     expect(locked.status).toBe(402);
     expect((await locked.json()).code).toBe('pro');
     expect((await call('/api/report', { method: 'POST', json: { month: '2026-08', state } })).status).toBe(402);
-    // Бесплатное остаётся бесплатным.
-    expect((await call('/api/months/2026-08', { method: 'PUT', json: { state } })).status).toBe(200);
+    // Расчёт и журнал — тоже Pro.
+    expect((await call('/api/months/2026-08', { method: 'PUT', json: { state } })).status).toBe(402);
 
     expect((await call('/api/subscription/request', { method: 'POST', json: { months: 5 } })).status).toBe(400);
     const req = await call('/api/subscription/request', { method: 'POST', json: { months: 3, note: 'Telegram @pilot' } });
@@ -894,6 +894,8 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       await text(701, `${dmOf(ago(3))} DXB-TAS 3:04 0:30 5:10`);
       await text(701, `${dmOf(ago(1))} TAS-DXB 6:00 3:02 9:42`);
       const evening = new Date(`${d}T16:10:00Z`); // 21:10 по Ташкенту
+      // Если сегодня день выплаты — то сообщение проверяется отдельным тестом; здесь только напоминание.
+      await pool.query(`update users set pay_sent = $1`, [d]);
       const before = sent.length;
       expect(await tg.tick(evening)).toBe(1);
       const remind = sent.slice(before).find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;

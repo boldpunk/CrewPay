@@ -400,7 +400,7 @@ export function createTelegram(o: TelegramOptions) {
 
   async function showMonth(ctx: Context) {
     const u = await who(ctx);
-    if (!u) return;
+    if (!u || !(await requirePro(ctx, u, 'Расчёт налёта и зарплаты'))) return;
     const month = currentMonth();
     await ctx.reply(await monthText(u, month), { parse_mode: 'HTML', reply_markup: monthNav(month) });
   }
@@ -410,7 +410,7 @@ export function createTelegram(o: TelegramOptions) {
   bot.callbackQuery(/^m:(\d{4}-\d{2})$/, async (ctx) => {
     const u = await who(ctx);
     await ctx.answerCallbackQuery();
-    if (!u) return;
+    if (!u || !botAccess(o.admins, u).plan.pro) return;
     const month = ctx.match[1];
     await ctx.editMessageText(await monthText(u, month), { parse_mode: 'HTML', reply_markup: monthNav(month) }).catch(() => {});
   });
@@ -441,7 +441,7 @@ export function createTelegram(o: TelegramOptions) {
 
   async function showFlights(ctx: Context) {
     const u = await who(ctx);
-    if (!u) return;
+    if (!u || !(await requirePro(ctx, u, 'Журнал рейсов'))) return;
     const { text, kb } = await flightsView(u, currentMonth());
     await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
   }
@@ -623,6 +623,7 @@ export function createTelegram(o: TelegramOptions) {
 
   /** Напоминание: летали сегодня? Если рейс за сегодня уже есть — молчим. */
   async function sendReminder(u: BotUser, now: Date) {
+    if (!botAccess(o.admins, u).plan.pro) return false;
     const day = today(now);
     const flights = await userFlights(o.db, u.id);
     if (flights.some((f) => f.date === day)) return false;
@@ -639,6 +640,7 @@ export function createTelegram(o: TelegramOptions) {
   }
 
   async function sendMonthly(u: BotUser & { month: string }) {
+    if (!botAccess(o.admins, u).plan.pro) return false;
     const m = await loadMonth(o.db, u.id, u.month);
     if (!m) return false;
     const text = await monthText(u, u.month);
@@ -648,6 +650,7 @@ export function createTelegram(o: TelegramOptions) {
 
   /** День выплаты: сколько примерно придёт и просьба прислать листок. */
   async function sendPayday(u: BotUser & { month: string; kinds: ('salary' | 'piece')[] }) {
+    if (!botAccess(o.admins, u).plan.pro) return false;
     const m = await loadMonth(o.db, u.id, u.month);
     if (!m) return false;
     const reg = await o.regulation();
