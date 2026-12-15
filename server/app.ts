@@ -113,6 +113,7 @@ export function createApp(opts: AppOptions) {
   const challengeLimiter = new RateLimiter(30, 10 * 60_000);
   const requestLimiter = new RateLimiter(10, 60 * 60_000);
   const checkoutLimiter = new RateLimiter(20, 60 * 60_000);
+  const errorLimiter = new RateLimiter(20, 60 * 60_000);
   const payments = opts.payments ?? {};
   const loginLimiter = new RateLimiter(10, 15 * 60_000);
   const passwordLimiter = new RateLimiter(10, 15 * 60_000);
@@ -376,6 +377,7 @@ export function createApp(opts: AppOptions) {
       contactUrl: opts.plan?.contactUrl ?? '',
       legal: opts.legal ?? {},
       providers: opts.plan?.price ? enabledProviders(payments) : [],
+      bot: opts.telegram?.username() ?? null,
     }),
   );
 
@@ -386,6 +388,21 @@ export function createApp(opts: AppOptions) {
     const r = await referralOf(db, u.id);
     const bot = opts.telegram?.username() ?? null;
     return c.json({ ...r, bonusDays: REF_BONUS_DAYS, url: `${siteUrl(c)}/?ref=${r.code}`, botUrl: bot ? `https://t.me/${bot}?start=ref_${r.code}` : null });
+  });
+
+  // ---------- ошибки в браузере ----------
+
+  /** Ошибка на устройстве пользователя → в лог сервера (без личных данных: только текст ошибки и адрес страницы). */
+  app.post('/api/client-error', bodyLimit({ maxSize: 8 * 1024 }), async (c) => {
+    if (!errorLimiter.take(ip(c))) return c.json({ ok: true });
+    const b = z
+      .object({ message: z.string().max(500), stack: z.string().max(3000).optional(), page: z.string().max(200).optional(), ua: z.string().max(300).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (b.success) {
+      const one = (x = '') => x.replace(/[\r\n]+/g, ' ⏎ ');
+      console.error(`client-error: ${one(b.data.message)} | ${one(b.data.page)} | ${one(b.data.ua)} | ${one(b.data.stack).slice(0, 1500)}`);
+    }
+    return c.json({ ok: true });
   });
 
   // ---------- календарь рейсов ----------
@@ -489,7 +506,27 @@ export function createApp(opts: AppOptions) {
       .limit(50);
     const pending = await db.select(cols).from(users).where(eq(users.status, 'pending')).orderBy(desc(users.createdAt)).limit(100);
     const view = (x: (typeof list)[number]) => ({ ...x, plan: planOf(x), access: accessOf(x) });
-    return c.json({ requests, pending: pending.filter((x) => accessOf(x) === 'pending').map(view), users: list.map(view) });
+    // Сводка для администратора: сколько людей пользуются сервисом.
+    const [stats] = await db
+      .select({
+        total: sql<number>`count(*)::int`,
+        active: sql<number>`count(*) filter (where ${users.status} = 'active')::int`,
+        pro: sql<number>`count(*) filter (where ${users.proUntil} > now())::int`,
+        paid: sql<number>`count(*) filter (where ${users.proUntil} > now() and ${users.proSource} <> 'trial')::int`,
+        telegram: sql<number>`count(*) filter (where ${users.telegramId} is not null)::int`,
+        week: sql<number>`count(*) filter (where ${users.createdAt} > now() - interval '7 days')::int`,
+      })
+      .from(users);
+    const [{ monthsActive }] = await db
+      .select({ monthsActive: sql<number>`count(distinct ${months.userId})::int` })
+      .from(months)
+      .where(sql`${months.updatedAt} > now() - interval '30 days'`);
+    return c.json({
+      requests,
+      pending: pending.filter((x) => accessOf(x) === 'pending').map(view),
+      users: list.map(view),
+      stats: { ...stats, monthsActive },
+    });
   });
 
   app.post('/api/admin/grant', bodyLimit({ maxSize: 8 * 1024 }), async (c) => {

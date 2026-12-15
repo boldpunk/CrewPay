@@ -43,6 +43,8 @@ export interface PlanInfo {
   /** Подключённые способы онлайн-оплаты. */
   providers?: PayProvider[];
   legal?: LegalInfo;
+  /** Бот Telegram (без @). */
+  bot?: string | null;
 }
 
 export type PayProvider = 'payme' | 'click';
@@ -123,6 +125,16 @@ export interface CalendarLinks {
   url: string;
   webcal: string;
   google: string;
+}
+
+export interface AdminStats {
+  total: number;
+  active: number;
+  pro: number;
+  paid: number;
+  telegram: number;
+  week: number;
+  monthsActive: number;
 }
 
 export class ApiError extends Error {
@@ -212,7 +224,7 @@ export const api = {
     req<{ request: ProRequest }>('api/subscription/request', { method: 'POST', json: { months, note } }),
   cancelProRequest: () => req<{ ok: true }>('api/subscription/request', { method: 'DELETE' }),
   adminSubscriptions: (q = '') =>
-    req<{ requests: AdminRequest[]; pending: AdminUser[]; users: AdminUser[] }>(`api/admin/subscriptions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    req<{ requests: AdminRequest[]; pending: AdminUser[]; users: AdminUser[]; stats?: AdminStats }>(`api/admin/subscriptions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   adminGrant: (email: string, months: number) =>
     req<{ email: string; plan: Plan }>('api/admin/grant', { method: 'POST', json: { email, months } }),
   checkout: (provider: PayProvider, months: number) =>

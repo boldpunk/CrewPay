@@ -23,18 +23,25 @@
     <meta name="twitter:image" content="https://crewpay.uz/og.png" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0f1a21" media="(prefers-color-scheme: dark)" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700&display=swap" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="CrewPay" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>CrewPay</title>
+    <title>CrewPay — калькулятор налёта и зарплаты экипажа</title>
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"WebApplication","name":"CrewPay","url":"https://crewpay.uz/","applicationCategory":"FinanceApplication","operatingSystem":"Web, Telegram","inLanguage":"ru","description":"Калькулятор налёта и зарплаты для пилотов и бортпроводников: часы по каждому рейсу, сверка расчётного листка, PDF-отчёт."}
+    </script>
+    <style>
+      .splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 600 20px system-ui, sans-serif; color: #0d1b24; background: #edf1f3; }
+      .splash svg { animation: splash 1.2s ease-in-out infinite alternate; }
+      @keyframes splash { to { transform: translateY(-6px); } }
+      @media (prefers-color-scheme: dark) { .splash { background: #0f1a21; color: #e8eef1; } }
+      @media (prefers-reduced-motion: reduce) { .splash svg { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="app"><noscript>Для работы калькулятора включите JavaScript.</noscript></div>
+    <div id="app"><div class="splash" aria-hidden="true"><svg width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0D1B24"/><path d="M44.5 18.6A19 19 0 1 0 44.5 45.4" fill="none" stroke="#3CC2B4" stroke-width="7" stroke-linecap="round"/><path d="M27 37.5 52 24.5 45 41.5 39.5 36.5Z" fill="#FF6A1F"/></svg><span>CrewPay</span></div><noscript><h1>CrewPay — калькулятор налёта и зарплаты экипажа</h1><p>Для пилотов и бортпроводников: часы по каждому рейсу, ночные и праздничные, сумма к выплате и сверка расчётного листка. Для работы включите JavaScript.</p></noscript></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

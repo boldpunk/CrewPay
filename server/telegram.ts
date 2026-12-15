@@ -127,6 +127,12 @@ export function createTelegram(o: TelegramOptions) {
 
   const linkHint = () =>
     new InlineKeyboard().url('🌐 Открыть сайт CrewPay', `${site}/`);
+  /** Новичку: регистрация прямо в Telegram (мини-приложение) — бот привяжется сам. */
+  const joinKb = (ref?: string) => {
+    const kb = new InlineKeyboard();
+    if (app) kb.webApp('📝 Регистрация в Telegram', ref ? `${app}${app.includes('?') ? '&' : '?'}ref=${ref}` : app).row();
+    return kb.url('🌐 Через сайт', ref ? `${site}/?ref=${ref}` : `${site}/`);
+  };
 
   bot.catch((err) => console.error('telegram:', err.error));
 
@@ -300,20 +306,17 @@ export function createTelegram(o: TelegramOptions) {
 
   const help = () =>
     [
-      ...(app ? [`<b>${ADD}</b> (или кнопка «➕ Рейс» слева от поля ввода) — быстрое добавление: аэропорты Centrum Air, недавние маршруты одним нажатием, время свайпом.`, ''] : []),
-      '<b>Или просто напишите рейс:</b>',
-      '<code>05.12 TAS-DXB 6:00 3:02 9:42</code>',
-      'дата, маршрут, полётное, ночные, рабочее. Можно без даты (будет сегодня) и сразу несколько строк.',
-      'Перелёт пассажиром: <code>DH DXB-TAS 4:10</code>',
+      ...(app ? [`<b>${ADD}</b> — быстрое добавление рейса.`] : []),
+      'Или напишите рейс сообщением: <code>05.12 TAS-DXB 6:00 3:02</code>',
+      '<i>дата, маршрут, полётное, ночные; без даты — сегодня; DH — перелёт пассажиром</i>',
       '',
-      `${BTN.month} — сколько начислено и к выплате`,
-      `${BTN.flights} — журнал за месяц, удаление`,
-      `${BTN.pdf} — оформленный отчёт`,
-      'Пришлите PDF расчётного листка — бот его распознает и сверит.',
-      '/settings — напоминание о рейсе вечером и итог месяца 1-го числа.',
-      `/calendar — рейсы в календарь телефона · /pro — подписка и оплата (Payme, Click) · /invite — пригласить коллег, +${REF_BONUS_DAYS} дней Pro обоим.`,
+      `${BTN.month} — сколько придёт на руки`,
+      `${BTN.flights} — рейсы месяца`,
+      `${BTN.pdf} — отчёт за месяц`,
+      '🧾 Пришлите PDF расчётного листка — бот сверит его.',
       '',
-      'Журнал, расчёт, листки и отчёты целиком — на сайте, это один аккаунт.',
+      '/settings — уведомления · /calendar — рейсы в календарь',
+      `/pro — подписка · /invite — пригласить коллег (+${REF_BONUS_DAYS} дней Pro)`,
     ].join('\n');
 
   // ---------- старт и привязка ----------
@@ -323,8 +326,8 @@ export function createTelegram(o: TelegramOptions) {
     const ref = /^ref_([A-Za-z0-9]{4,16})$/.exec(code ?? '');
     if (ref && ctx.from && !(await userByTelegram(o.db, ctx.from.id)))
       return ctx.reply(
-        `Привет! Коллега пригласил вас в <b>CrewPay</b> — налёт и оплата экипажа по Положению, сверка с расчётным листком.\n\nЗарегистрируйтесь по ссылке — после одобрения доступа вам обоим +${REF_BONUS_DAYS} дней Pro. Потом подключите этот бот в профиле.`,
-        { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url('📝 Зарегистрироваться', `${site}/?ref=${ref[1]}`) },
+        `Привет! Коллега пригласил вас в <b>CrewPay</b> — налёт, сумма к выплате и сверка расчётного листка.\n\nЗарегистрируйтесь — после одобрения доступа вам обоим +${REF_BONUS_DAYS} дней Pro.`,
+        { parse_mode: 'HTML', reply_markup: joinKb(ref[1]) },
       );
     if (ref) return ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard });
     if (code && ctx.from) {
@@ -338,8 +341,16 @@ export function createTelegram(o: TelegramOptions) {
     const u = ctx.from ? await userByTelegram(o.db, ctx.from.id) : null;
     if (!u)
       return ctx.reply(
-        'Привет! Это бот <b>CrewPay</b> — налёт и оплата экипажа прямо в Telegram.\n\nЧтобы начать, подключите аккаунт: на сайте <b>Профиль → Telegram-бот → Подключить</b>.',
-        { parse_mode: 'HTML', reply_markup: linkHint() },
+        [
+          'Привет! Это <b>CrewPay</b> — налёт и зарплата экипажа прямо в Telegram.',
+          '',
+          '✈️ рейс за пару нажатий, ночные и праздничные — сами',
+          '💰 сколько придёт на руки и когда',
+          '🧾 сверка расчётного листка',
+          '',
+          'Зарегистрируйтесь прямо здесь — бот подключится сам. Уже есть аккаунт? Войдите там же.',
+        ].join('\n'),
+        { parse_mode: 'HTML', reply_markup: joinKb() },
       );
     return ctx.reply(help(), { parse_mode: 'HTML', reply_markup: mainKeyboard });
   });
@@ -379,14 +390,8 @@ export function createTelegram(o: TelegramOptions) {
     if (v.result.extras) lines.push(`Прочие начисления: ${money(v.result.extras)}`);
     lines.push('', `Начислено: <b>${money(v.result.total)}</b>`, `НДФЛ: −${money(v.result.tax)}`, `💰 К выплате: <b>${money(v.result.net)} сум</b>`);
     const ol = v.outlook;
-    const hm = (h: number) => formatDuration(Math.round(h * 60));
-    // Налёт последнего периода: от него считаются пороги.
-    const flown = ol.next ? ol.next.target - ol.next.left : Infinity;
-    const name = (m: { kind: string; label: string }) => (m.kind === 'guarantee' ? 'гарантия' : m.label);
-    const steps = ol.marks.map((m) => (m.target > flown ? `до ${m.kind === 'guarantee' ? 'гарантии' : m.label} ${hm(m.target - flown)}` : `${name(m)} ✓`));
-    if (steps.length) lines.push('', `🎯 ${steps.join(' · ')}`);
     if (ol.forecast.length)
-      lines.push(`📈 Если налетать ещё: ${ol.forecast.map((f) => `+${String(f.hours).replace('.', ',')} ч → +${moneyRounded(f.net)}`).join(', ')}`);
+      lines.push('', `📈 Если налетать ещё: ${ol.forecast.map((f) => `+${String(f.hours).replace('.', ',')} ч → +${moneyRounded(f.net)}`).join(', ')}`);
     const pays = payouts(reg, month, v.result);
     if (pays.length) lines.push(`💸 ${pays.map((p) => `${p.kind === 'salary' ? 'оклад' : 'сдельная'} до ${dm(isoDay(p.date))} ≈ ${moneyRounded(p.net)}`).join(' · ')}`);
     lines.push('', '<i>Справочный расчёт — не официальный документ.</i>');

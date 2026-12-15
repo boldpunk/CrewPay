@@ -1,3 +1,13 @@
+// Шрифты — со своего сервера (быстрее, без запросов к Google): нужны начертания из макета.
+import '@fontsource/onest/400.css';
+import '@fontsource/onest/500.css';
+import '@fontsource/onest/600.css';
+import '@fontsource/onest/700.css';
+import '@fontsource/unbounded/500.css';
+import '@fontsource/unbounded/600.css';
+import '@fontsource/unbounded/700.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
 import './style.css';
 import { availableAircraft, calculateMonth, findPosition, positionsFor, statusesFor } from './calc/engine';
 import { hours as fmtHours, money, moneyRounded, num, parseHours, parseMoney } from './calc/format';
@@ -3623,8 +3633,22 @@ function bindAdmin(root: HTMLElement) {
   };
   const load = async () => {
     try {
-      const { requests, pending, users } = await api.adminSubscriptions(adminQuery);
+      const { requests, pending, users, stats } = await api.adminSubscriptions(adminQuery);
       body.innerHTML = `
+        ${
+          stats
+            ? `<div class="admin-stats">${(
+                [
+                  ['Пользователей', stats.total, `+${stats.week} за неделю`],
+                  ['С доступом', stats.active, `${stats.telegram} в Telegram`],
+                  ['Pro сейчас', stats.pro, `${stats.paid} оплачено`],
+                  ['Считали за 30 дней', stats.monthsActive, 'сохраняли месяц'],
+                ] as [string, number, string][]
+              )
+                .map(([l, v, sub]) => `<div><span class="muted small">${l}</span><b>${v}</b><small class="muted">${sub}</small></div>`)
+                .join('')}</div>`
+            : ''
+        }
         <h3 class="admin-h">Ждут доступа${pending.length ? ` · ${pending.length}` : ''}</h3>
         ${
           pending.length
@@ -3779,19 +3803,31 @@ function renderGate(root: HTMLElement) {
       </div>`;
   else body = authCardHtml();
 
+  const guest = access === 'guest';
   root.innerHTML = `
-    <section class="page gate">
+    <section class="page gate${guest ? ' landing' : ''}">
       <div class="gate-hero">
         ${logoMark(56)}
-        <h1>Расчёт налёта и&nbsp;оплаты для экипажа</h1>
-        <p class="muted">Закрытый сервис для личных справочных расчётов. Доступ открывает администратор после регистрации.</p>
+        <h1>${guest ? 'Сколько придёт за&nbsp;месяц — до&nbsp;сума' : 'Расчёт налёта и&nbsp;оплаты для экипажа'}</h1>
+        <p class="muted">${
+          guest
+            ? 'Калькулятор налёта и зарплаты для пилотов и бортпроводников: рейсы, ночные и праздничные часы, сверка расчётного листка.'
+            : 'Сервис для личных справочных расчётов.'
+        }</p>
       </div>
       ${body}
+      ${guest ? landingHtml() : ''}
       <p class="gate-legal small muted">Расчёты носят справочный характер и не являются официальным документом.
         <button class="link" data-view="legal">Условия и контакты</button></p>
     </section>`;
 
   if (access === 'guest') bindAuth(root);
+  $('[data-land-register]', root)?.addEventListener('click', () => {
+    authMode = 'register';
+    renderView();
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    $<HTMLInputElement>('#a-email')?.focus({ preventScroll: true });
+  });
   $('[data-gate=refresh]', root)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
@@ -3818,6 +3854,59 @@ function renderGate(root: HTMLElement) {
     forgetAccess();
     renderShell();
   });
+}
+
+// ---------- страница для гостей ----------
+
+const LANDING_FEATURES: [string, string, string][] = [
+  ['plane', 'Рейсы за пару нажатий', 'Маршрут и время — ночные, праздничные часы и Dead Head посчитаются сами. Или загрузите скриншоты ростера Meridian.'],
+  ['wallet', 'Сумма на руки', 'Оклад, сдельная часть и налоги по должности и типу ВС — сколько придёт и когда.'],
+  ['receipt', 'Сверка листка', 'Загрузите PDF расчётного листка — CrewPay сверит каждую строку и покажет расхождения.'],
+  ['send', 'Всё в Telegram', 'Бот и мини-приложение: рейс прямо из Telegram, итог месяца, работает даже без сети.'],
+  ['calendar', 'Календарь и отчёты', 'Рейсы в календаре телефона, PDF-отчёт за месяц, бланк OTP для бригадиров.'],
+  ['history', 'История и годовой итог', 'Все месяцы в одном месте: налёт, суммы, лучший месяц года.'],
+];
+
+function landingHtml(): string {
+  const days = planInfo?.trialDays ?? 0;
+  const bot = planInfo?.bot;
+  const faq: [string, string][] = [
+    ['Это официальный расчёт?', 'Нет. CrewPay — независимый помощник для личной проверки. Официальны только документы работодателя.'],
+    ['Кто видит мои данные?', 'Только вы. Данные не передаются работодателю и третьим лицам, пароль хранится в виде хеша.'],
+    [
+      'Сколько стоит?',
+      `${days ? `Первые ${days} ${plural(days, 'день', 'дня', 'дней')} — бесплатно, со всеми функциями. ` : ''}${
+        planInfo?.price ? `Дальше — ${num(planInfo.price)} сум в месяц.` : 'Стоимость — на странице подписки.'
+      }`,
+    ],
+    ['Подойдёт моей должности?', 'Пилоты (КВС, второй пилот, инструкторы) и бортпроводники (бригадир, инструктор, бортпроводник) — все типы ВС.'],
+  ];
+  return `
+    <div class="landing-grid">
+      ${LANDING_FEATURES.map(([ic, t, d]) => `<div class="card land-feat"><span class="land-ic">${icon(ic)}</span><h2>${t}</h2><p class="muted">${d}</p></div>`).join('')}
+    </div>
+    <div class="card land-steps">
+      <h2>Как это работает</h2>
+      <ol>
+        <li><b>Регистрация</b><span class="muted">email и пароль — минута.</span></li>
+        <li><b>Рейсы</b><span class="muted">вводите после полёта, в боте или скриншотом ростера.</span></li>
+        <li><b>Результат</b><span class="muted">сумма к выплате, даты выплат и сверка с листком.</span></li>
+      </ol>
+      ${
+        days
+          ? `<button class="btn primary" data-land-register>${icon('sparkle')}Попробовать ${days} ${plural(days, 'день', 'дня', 'дней')} бесплатно</button>`
+          : `<button class="btn primary" data-land-register>${icon('sparkle')}Зарегистрироваться</button>`
+      }
+    </div>
+    ${
+      bot
+        ? `<a class="card to-calc land-bot" href="https://t.me/${esc(bot)}" target="_blank" rel="noopener"><span>${icon('send')}<span>Бот в Telegram — @${esc(bot)}</span></span>${icon('chevron', 'icon rot-90')}</a>`
+        : ''
+    }
+    <div class="card land-faq">
+      <h2>Вопросы</h2>
+      ${faq.map(([q, a]) => `<details><summary>${q}</summary><p class="muted">${esc(a)}</p></details>`).join('')}
+    </div>`;
 }
 
 // ---------- условия и контакты ----------
@@ -4100,8 +4189,8 @@ function authCardHtml(): string {
   return `
       <form class="card auth" id="auth-form" novalidate>
         <div class="segmented" role="tablist">
-          <button type="button" class="seg${authMode === 'login' ? ' active' : ''}" data-auth="login">${icon('user')}<span>Вход</span></button>
-          <button type="button" class="seg${authMode === 'register' ? ' active' : ''}" data-auth="register">${icon('plus')}<span>Регистрация</span></button>
+          <button type="button" role="tab" aria-selected="${authMode === 'login'}" class="seg${authMode === 'login' ? ' active' : ''}" data-auth="login">${icon('user')}<span>Вход</span></button>
+          <button type="button" role="tab" aria-selected="${authMode === 'register'}" class="seg${authMode === 'register' ? ' active' : ''}" data-auth="register">${icon('plus')}<span>Регистрация</span></button>
         </div>
         <p class="muted small">${
           authMode === 'login'
@@ -4870,7 +4959,8 @@ async function boot() {
       if (tg && !(await api.me().catch(() => null))) await api.telegramWebapp(tg.initData).catch(() => {});
       api.planInfo().then((i) => {
         planInfo = i;
-        if (view === 'legal') renderView();
+        // Гость видит пробный срок, цену и бота на странице — перерисовать, если не начал вводить.
+        if (view === 'legal' || (access === 'guest' && !document.activeElement?.matches('input'))) renderView();
       }).catch(() => {});
       await loadAccount();
       // Вернулись со страницы Payme / Click.
@@ -4961,5 +5051,24 @@ async function boot() {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
   }
 }
+
+// Ошибки на устройстве — в лог сервера, чтобы их можно было найти и исправить (не больше 5 за визит).
+let reported = 0;
+function reportError(message: string, stack?: string) {
+  if (IS_EMBED || reported >= 5 || !message) return;
+  reported++;
+  void fetch('api/client-error', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'content-type': 'application/json', 'x-crewpay': '1' },
+    body: JSON.stringify({ message: message.slice(0, 500), stack: stack?.slice(0, 3000), page: `${location.pathname}${telegramApp() ? ' (tg)' : ''} · ${view}`, ua: navigator.userAgent.slice(0, 300) }),
+  }).catch(() => {});
+}
+window.addEventListener('error', (e) => reportError(e.message, e.error instanceof Error ? e.error.stack : undefined));
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  if (r instanceof ApiError || (r instanceof TypeError && /fetch|network|load failed/i.test(r.message))) return;
+  reportError(r instanceof Error ? r.message : String(r), r instanceof Error ? r.stack : undefined);
+});
 
 boot();
