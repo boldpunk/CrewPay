@@ -184,10 +184,14 @@ export const api = {
       return false;
     }
   },
-  me: () =>
-    req<{ user: Account; profile: ServerProfile; plan: Plan; access: AccessState; request: ProRequest | null; telegram?: TelegramLink }>('api/me', {
-      cache: 'no-store',
-    }),
+  me: async () => {
+    const r = await req<{ user: Account | null; profile: ServerProfile; plan: Plan; access: AccessState; request: ProRequest | null; telegram?: TelegramLink }>(
+      'api/session',
+      { cache: 'no-store' },
+    );
+    if (!r.user) throw new ApiError(401, 'Войдите в аккаунт');
+    return { ...r, user: r.user };
+  },
   telegramWebapp: (initData: string) => req<{ ok: true }>('api/telegram/webapp', { method: 'POST', json: { initData } }),
   linkTelegram: () => req<{ url: string }>('api/telegram/link', { method: 'POST' }),
   unlinkTelegram: () => req<{ ok: true }>('api/telegram', { method: 'DELETE' }),

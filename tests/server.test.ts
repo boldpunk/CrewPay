@@ -242,6 +242,9 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     await call('/api/auth/logout', { method: 'POST' });
     const gone = await call('/api/me');
     expect(gone.status).toBe(401);
+    const guest = await call('/api/session');
+    expect(guest.status).toBe(200);
+    expect(await guest.json()).toEqual({ user: null });
 
     cookie = '';
     const bad = await call('/api/auth/login', { method: 'POST', json: { email: 'test@example.com', password: 'wrong pass' } });

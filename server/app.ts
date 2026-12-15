@@ -310,8 +310,9 @@ export function createApp(opts: AppOptions) {
     return c.json({ ok: true });
   });
 
-  app.get('/api/me', async (c) => {
-    const u = requireUser(c);
+  const meHandler = async (c: Context<Env>, guestOk: boolean) => {
+    const u = guestOk ? c.get('user') : requireUser(c);
+    if (!u) return c.json({ user: null });
     const [p] = await db.select().from(profiles).where(eq(profiles.userId, u.id)).limit(1);
     return c.json({
       user: { id: u.id, email: u.email, name: u.name, createdAt: u.createdAt },
@@ -321,7 +322,10 @@ export function createApp(opts: AppOptions) {
       request: await openRequest(u.id),
       telegram: { linked: !!u.telegramId, username: u.telegramUsername ?? null, bot: opts.telegram?.username() ?? null },
     });
-  });
+  };
+  app.get('/api/me', (c) => meHandler(c, false));
+  // То же, но гостю 200 {user:null} — без 401 в консоли браузера.
+  app.get('/api/session', (c) => meHandler(c, true));
 
   // ---------- Telegram ----------
 
