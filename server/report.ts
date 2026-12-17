@@ -29,22 +29,27 @@ const FONT_DIR = fileURLToPath(new URL('./fonts/', import.meta.url));
 const TZ = 'Asia/Tashkent';
 
 const C = {
-  ink: '#0D1B24',
-  ink2: '#33444F',
-  muted: '#5D6E78',
-  line: '#D5DEE2',
-  soft: '#F3F6F7',
-  teal: '#0B6E6A',
-  ring: '#3CC2B4',
-  orange: '#FF6A1F',
-  heroMuted: '#93A7B1',
-  piece: '#00897B',
-  time: '#3D5AFE',
-  extra: '#DB5A10',
-  ok: '#177245',
-  okSoft: '#E1F3E8',
-  err: '#B42318',
-  errSoft: '#FDECEA',
+  ink: '#0A1430',
+  ink2: '#2B3956',
+  muted: '#52607A',
+  line: '#D3DCEA',
+  soft: '#F3F6FB',
+  night: '#0A1440',
+  night2: '#12236B',
+  teal: '#1A3FBF', // основной синий
+  ring: '#F4F7FF',
+  orange: '#9A5A00', // янтарный текст на белом
+  dawn: '#F2A33A',
+  haze: '#FFD9A0',
+  day: '#CADBF3',
+  heroMuted: '#A9B7E0',
+  piece: '#1A3FBF',
+  time: '#7C9BE0',
+  extra: '#E08A1E',
+  ok: '#17784A',
+  okSoft: '#DFF2E8',
+  err: '#C2253A',
+  errSoft: '#FBE4E7',
 };
 
 const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
@@ -89,11 +94,11 @@ export async function renderReport(reg: Regulation, input: ReportInput): Promise
     doc.on('error', reject);
   });
 
-  doc.registerFont('body', FONT_DIR + 'Onest-400.woff');
-  doc.registerFont('semi', FONT_DIR + 'Onest-600.woff');
-  doc.registerFont('bold', FONT_DIR + 'Onest-700.woff');
-  doc.registerFont('display', FONT_DIR + 'Unbounded-600.woff');
-  doc.registerFont('mono', FONT_DIR + 'JetBrainsMono-400.woff');
+  doc.registerFont('body', FONT_DIR + 'Geologica-400.woff');
+  doc.registerFont('semi', FONT_DIR + 'Geologica-600.woff');
+  doc.registerFont('bold', FONT_DIR + 'Geologica-700.woff');
+  doc.registerFont('display', FONT_DIR + 'Geologica-600.woff');
+  doc.registerFont('mono', FONT_DIR + 'Geologica-400.woff');
 
   const M = 40;
   const W = doc.page.width - M * 2;
@@ -124,16 +129,17 @@ export async function renderReport(reg: Regulation, input: ReportInput): Promise
     const s = size / 64;
     doc.save();
     doc.translate(x, yy).scale(s);
-    doc.roundedRect(0, 0, 64, 64, 17).fill(C.ink);
-    doc.circle(30, 35, 15.5).lineWidth(5.5).stroke(C.ring);
-    doc.moveTo(9, 50).bezierCurveTo(23, 48, 37, 38, 48.5, 18.5).lineWidth(5.5).lineCap('round').stroke(C.orange);
-    doc.circle(50, 16, 5.5).fill(C.orange);
+    doc.roundedRect(0, 0, 64, 64, 16).fill(C.night);
+    // буква C, нижний штрих которой уходит в горизонт с рассветом
+    doc.path('M44.5 21.5A16.5 16.5 0 1 0 32 47.5').lineWidth(6.5).lineCap('round').stroke(C.ring);
+    const hz = doc.linearGradient(30, 0, 56, 0);
+    hz.stop(0, C.ring).stop(0.55, C.dawn).stop(1, C.haze);
+    doc.moveTo(32, 47.5).lineTo(54, 47.5).lineWidth(6.5).lineCap('round').stroke(hz);
     doc.restore();
   };
 
   const wordmark = (x: number, yy: number, size: number) => {
-    doc.font('display').fontSize(size).fillColor(C.ink).text('Crew', x, yy, { continued: true, lineBreak: false });
-    doc.fillColor(C.orange).text('Pay', { lineBreak: false });
+    doc.font('display').fontSize(size).fillColor(C.ink).text('CrewPay', x, yy, { lineBreak: false });
   };
 
   const miniHeader = () => {
@@ -187,15 +193,23 @@ export async function renderReport(reg: Regulation, input: ReportInput): Promise
 
   // ---------- итог ----------
   const heroH = 96;
-  doc.roundedRect(M, y, W, heroH, 14).fill(C.ink);
-  // «миллиметровка» дисплея
+  // небо: ночь → кобальт, внизу горизонт с рассветом
+  const sky = doc.linearGradient(0, y, 0, y + heroH);
+  sky.stop(0, C.night).stop(1, C.night2);
+  doc.roundedRect(M, y, W, heroH, 14).fill(sky);
   doc.save();
   doc.roundedRect(M, y, W, heroH, 14).clip();
-  doc.lineWidth(0.4).strokeColor('#1F2E37');
-  for (let gx = M + 18; gx < M + W; gx += 18) doc.moveTo(gx, y).lineTo(gx, y + heroH).stroke();
-  for (let gy = y + 18; gy < y + heroH; gy += 18) doc.moveTo(M, gy).lineTo(M + W, gy).stroke();
+  const hz = doc.linearGradient(M, 0, M + W, 0);
+  // точка рассвета = доля ночных часов месяца
+  const mi = toMonthInput(state).periods;
+  const pos = (v: number) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const hTot = mi.reduce((a, p) => a + pos(p.hours), 0);
+  const hNight = mi.reduce((a, p) => a + pos(p.nightHours), 0);
+  const x = hTot > 0 ? Math.min(0.97, Math.max(0.03, hNight / hTot)) : 0.36;
+  const at = (v: number) => Math.min(1, Math.max(0, v));
+  hz.stop(0, '#060C2C').stop(at(x - 0.06), '#0E1A55').stop(x, C.dawn).stop(at(x + 0.03), C.haze).stop(at(x + 0.12), C.day).stop(1, C.day);
+  doc.rect(M, y + heroH - 5, W, 5).fill(hz);
   doc.restore();
-  doc.roundedRect(M + 18, y, 36, 3.5, 1.5).fill(C.orange);
   doc.font('semi').fontSize(7).fillColor(C.heroMuted).text('К ВЫПЛАТЕ', M + 18, y + 18, { characterSpacing: 0.8, lineBreak: false });
   const netStr = plain(money(result.net));
   doc.font('display').fontSize(25).fillColor('#FFFFFF').text(netStr, M + 18, y + 32, { lineBreak: false });
@@ -455,7 +469,7 @@ export async function renderReport(reg: Regulation, input: ReportInput): Promise
     doc.font('semi').fillColor(C.teal).text(` ${host}`, { link: input.siteUrl, underline: false, continued: true, lineBreak: false });
     doc.font('body').fillColor(C.muted).text(` · ${fmtDateTime(input.generatedAt)}`, { lineBreak: false });
     doc.font('body').fontSize(6.6).fillColor(C.muted).text(
-      'Справочный расчёт CrewPay. Не является официальным документом и не заменяет расчётный листок работодателя.',
+      'Справочный расчёт CrewPay, не официальный документ и не замена расчётному листку.',
       M + 20,
       fy + 20,
       { lineBreak: false },

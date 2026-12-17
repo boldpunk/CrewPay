@@ -202,6 +202,12 @@ function applyTheme() {
   if (theme === 'system' && tg) root.setAttribute('data-theme', tg.colorScheme);
   else if (theme === 'system') root.removeAttribute('data-theme');
   else root.setAttribute('data-theme', theme);
+  // Шапка Telegram — край неба; фон — фон приложения.
+  if (tg) {
+    tg.setHeaderColor?.('#0a1440');
+    const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+    if (bg) tg.setBackgroundColor?.(bg);
+  }
 }
 
 function savedTheme(): AppState['theme'] {
@@ -1307,6 +1313,80 @@ function gauge(): string {
     </div>`;
 }
 
+/** Ночные и все лётные часы месяца — для горизонта «Синего часа». */
+function nightSplit(): { night: number; total: number } {
+  let night = 0;
+  let total = 0;
+  const input = toMonthInput(state).periods;
+  state.periods.forEach((pf, i) => {
+    if (pf.flights.length) {
+      const t = summarizeFlights(reg, state.month, pf.flights);
+      total += t.flightMin / 60;
+      night += t.nightMin / 60;
+      return;
+    }
+    const p = input[i];
+    if (Number.isFinite(p.hours) && p.hours > 0) total += p.hours;
+    if (Number.isFinite(p.nightHours) && p.nightHours > 0) night += p.nightHours;
+  });
+  return { night: Math.min(night, total), total };
+}
+
+/** Подписи и линия горизонта: тёмная, пока идут ночные часы, светлеет там, где они кончаются. */
+function horizonHtml(): string {
+  const { night, total } = nightSplit();
+  if (!(total > 0)) return `<div class="horizon" aria-hidden="true"></div>`;
+  const share = Math.round((night / total) * 100);
+  const hm = (h: number) => formatDuration(Math.round(h * 60));
+  return `
+    <div class="sky-legend">
+      <span class="tag-sky">ночь <b>${hm(night)}</b> из ${hm(total)} — ${share}&nbsp;%</span>
+      <span class="tag-sky day">день <b>${hm(total - night)}</b></span>
+    </div>
+    <div class="horizon" aria-hidden="true"></div>`;
+}
+
+/** Стиль неба: точка рассвета = доля ночных часов. */
+function skyAttrs(): string {
+  const { night, total } = nightSplit();
+  return total > 0 ? `class="sky" style="--dawn-x:${((night / total) * 100).toFixed(1)}%"` : 'class="sky no-dawn"';
+}
+
+/** Крупная сумма: копейки мельче, чтобы длинное число влезало в строку. */
+function skySum(v: number): string {
+  const [int, frac] = money(v).split(',');
+  return `<span>${int}${frac ? `<span class="kop">,${frac}</span>` : ''}</span><small>сум</small>`;
+}
+
+/** Небо месяца: переключатель, сумма к выплате, сроки, горизонт. */
+function skyMonth(navAttr: string): string {
+  const result = calculateMonth(reg, state.settings, toMonthInput(state));
+  const ok = !result.errors.length && state.norm.trim() !== '' && result.net > 0;
+  const schedule = paymentSchedule(reg, state.month);
+  const short = (d: Date) => d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  const attrs = skyAttrs().replace('class="', 'class="sky-month ');
+  return `
+    <div ${attrs}>
+      <div class="sky-nav">
+        <button class="icon-btn" ${navAttr}="-1" aria-label="Предыдущий месяц">${icon('chevron', 'icon rot90')}</button>
+        <b>${esc(monthLabel(state.month))}</b>
+        <button class="icon-btn" ${navAttr}="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
+      </div>
+      <div class="sky-lbl"><span>К выплате ${esc(monthFor(state.month))}</span></div>
+      <div class="sky-sum${ok ? '' : ' is-empty'}">${ok ? skySum(result.net) : '—'}</div>
+      <div class="sky-dates">${
+        ok && schedule
+          ? `оклад <b>до ${esc(short(schedule.salary))}</b> · сдельная <b>до ${esc(short(schedule.piece))}</b>`
+          : state.norm.trim() === ''
+            ? 'укажите норму месяца в расчёте — появится сумма'
+            : nightSplit().total > 0
+              ? 'выберите должность и тип ВС в расчёте — появится сумма'
+              : 'добавьте рейсы — сумма посчитается сама'
+      }</div>
+      ${horizonHtml()}
+    </div>`;
+}
+
 function markInvalidFields() {
   document.querySelectorAll<HTMLInputElement>('input[data-kind]').forEach((el) => {
     const v = el.dataset.kind === 'money' ? parseMoney(el.value) : parseHours(el.value);
@@ -1454,7 +1534,7 @@ function renderResult() {
       : '';
 
   root.innerHTML = `
-    <div class="hero${ok ? '' : ' hero-empty'}">
+    <div ${skyAttrs().replace('class="', `class="hero${ok ? '' : ' hero-empty'} `)}>
       <div class="hero-label">${icon('wallet')}К выплате ${esc(monthFor(state.month))}</div>
       <div class="hero-value">${ok ? `${money(result.net)}<span class="cur">сум</span>` : '—'}</div>
       <dl class="hero-rows">
@@ -1468,6 +1548,7 @@ function renderResult() {
             }</div>`
           : ''
       }
+      ${horizonHtml()}
     </div>
 
     ${incomplete ? `<div class="alert info">${icon('info')}<div>Чтобы посчитать, укажите ${esc(missing.join(', '))}.</div></div>` : ''}
@@ -1686,6 +1767,15 @@ function defaultFlightDate(p: PeriodForm): string {
   return t.startsWith(state.month) ? t : `${state.month}-01`;
 }
 
+/** Мини-горизонт рейса: доля ночных часов в полётном. */
+function miniHorizon(f: FlightForm): string {
+  const b = parseDuration(f.block);
+  if (!(b > 0)) return '';
+  if (f.dh) return '<span class="mini-horizon dh" aria-hidden="true"></span>';
+  const n = Math.max(0, Math.min(1, (parseDuration(f.night) || 0) / b));
+  return `<span class="mini-horizon" style="--n:${(n * 100).toFixed(1)}%" aria-hidden="true"></span>`;
+}
+
 function flightRow(f: FlightForm, issues: { field: string; message: string; severity: string }[]): string {
   const { min, max } = monthBounds(state.month);
   const holiday = !f.dh && isPublicHoliday(reg, f.date);
@@ -1710,6 +1800,7 @@ function flightRow(f: FlightForm, issues: { field: string; message: string; seve
       <div class="fl-foot">
         ${holiday ? `<span class="tag holiday">${icon('star')}праздник — двойная оплата</span>` : ''}
         ${f.dh ? `<span class="tag">${icon('plane')}Dead Head · ${num(reg.constants.deadheadMultiplier * 100)} %</span>` : ''}
+        ${miniHorizon(f)}
         <span class="fl-issues">${issues.map((i) => `<span class="${i.severity}">${esc(i.message)}</span>`).join('')}</span>
         <span class="fl-actions">
           <button type="button" class="icon-btn small" data-act="reverse" title="Обратный рейс" aria-label="Добавить обратный рейс">${icon('refresh')}</button>
@@ -2152,17 +2243,10 @@ function renderFlights(root: HTMLElement) {
 
   root.innerHTML = `
     <section class="page flights-page">
-      <div class="page-head">
-        <h1>Рейсы</h1>
-        
-      </div>
+      <h1 class="sr-only">Рейсы</h1>
+      ${skyMonth('data-fmonth')}
 
       <div class="card">
-        <div class="month-stepper">
-          <button class="icon-btn" data-fmonth="-1" aria-label="Предыдущий месяц">${icon('chevron', 'icon rot90')}</button>
-          <div class="month-pick static">${icon('calendar')}<span class="month-name">${esc(monthLabel(state.month))}</span></div>
-          <button class="icon-btn" data-fmonth="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
-        </div>
         ${
           multi
             ? `<div class="periods">${state.periods
@@ -2207,6 +2291,18 @@ function refreshFlightSummary(root: HTMLElement) {
   if (totals) totals.innerHTML = flightTotalsHtml();
   const g = $('#ft-gauge', root);
   if (g) g.innerHTML = gauge();
+  const sky = $('.sky-month', root);
+  if (sky) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = skyMonth('data-fmonth');
+    const fresh = tmp.firstElementChild as HTMLElement;
+    sky.className = fresh.className;
+    sky.setAttribute('style', fresh.getAttribute('style') ?? '');
+    $('.sky-sum', sky)!.outerHTML = $('.sky-sum', fresh)!.outerHTML;
+    $('.sky-dates', sky)!.outerHTML = $('.sky-dates', fresh)!.outerHTML;
+    sky.querySelectorAll('.sky-legend, .horizon').forEach((x) => x.remove());
+    fresh.querySelectorAll('.sky-legend, .horizon').forEach((x) => sky.appendChild(x));
+  }
   // Подсветка ошибок по строкам без перерисовки полей.
   root.querySelectorAll<HTMLElement>('.flight').forEach((li) => {
     const issues = t.issues.filter((i) => i.id === li.dataset.id);
@@ -2642,14 +2738,8 @@ function renderQuick(root: HTMLElement) {
   const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
   root.innerHTML = `
     <section class="page quick">
-      <div class="quick-head">
-        <button class="icon-btn" data-qmonth="-1" aria-label="Предыдущий месяц">${icon('chevron', 'icon rot90')}</button>
-        <div>
-          <h1>${esc(monthLabel(state.month))}</h1>
-          <p class="muted small">${t.count ? `${t.count} ${plural(t.count, 'рейс', 'рейса', 'рейсов')}` : 'рейсов пока нет'}</p>
-        </div>
-        <button class="icon-btn" data-qmonth="1" aria-label="Следующий месяц">${icon('chevron', 'icon rot-90')}</button>
-      </div>
+      <h1 class="sr-only">${esc(monthLabel(state.month))}: ${t.count} ${plural(t.count, 'рейс', 'рейса', 'рейсов')}</h1>
+      ${skyMonth('data-qmonth')}
       ${offlineChip()}
       ${outlookCard()}
       ${suggestionCard()}
@@ -2664,6 +2754,7 @@ function renderQuick(root: HTMLElement) {
               <span class="qf-date">${dm(f.date)}</span>
               <b class="qf-route">${f.dh ? 'DH ' : ''}${esc(f.route || '—')}</b>
               <span class="qf-time">${esc(f.block || '—')}${f.night && parseDuration(f.night) > 0 ? `<small>ночь ${esc(f.night)}</small>` : ''}</span>
+              ${miniHorizon(f)}
             </li>`,
           )
           .join('')}</ul>
@@ -3798,15 +3889,20 @@ function renderGate(root: HTMLElement) {
   const guest = access === 'guest';
   root.innerHTML = `
     <section class="page gate${guest ? ' landing' : ''}">
-      <div class="gate-hero">
+      ${
+        guest
+          ? `<div class="gate-hero sky land-sky" style="--dawn-x:34%">
+        <h1>Сколько придёт за&nbsp;месяц&nbsp;— до&nbsp;сума</h1>
+        <p>Калькулятор налёта и зарплаты для пилотов и бортпроводников: рейсы, ночные и праздничные часы, сверка расчётного листка.</p>
+        <div class="sky-legend" aria-hidden="true"><span class="tag-sky">ночь <b>28:10</b> из 82:30 — 34&nbsp;%</span><span class="tag-sky day">день <b>54:20</b></span></div>
+        <div class="horizon" aria-hidden="true"></div>
+      </div>`
+          : `<div class="gate-hero">
         ${logoMark(56)}
-        <h1>${guest ? 'Сколько придёт за&nbsp;месяц — до&nbsp;сума' : 'Расчёт налёта и&nbsp;оплаты для экипажа'}</h1>
-        <p class="muted">${
-          guest
-            ? 'Калькулятор налёта и зарплаты для пилотов и бортпроводников: рейсы, ночные и праздничные часы, сверка расчётного листка.'
-            : 'Сервис для личных справочных расчётов.'
-        }</p>
-      </div>
+        <h1>Расчёт налёта и&nbsp;оплаты для экипажа</h1>
+        <p class="muted">Сервис для личных справочных расчётов.</p>
+      </div>`
+      }
       ${body}
       ${guest ? landingHtml() : ''}
       <p class="gate-legal small muted">Расчёты носят справочный характер и не являются официальным документом.

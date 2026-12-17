@@ -51,12 +51,15 @@ export function icon(name: keyof typeof P | string, cls = 'icon'): string {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-/** Логотип: монета-кольцо и траектория набора высоты. */
+let logoSeq = 0;
+
+/** Логотип: буква C, нижний штрих которой уходит в горизонт с рассветом. */
 export function logoMark(size = 32): string {
+  const id = `cp-hz${++logoSeq}`;
   return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="30" y1="0" x2="56" y2="0"><stop offset="0" stop-color="#F4F7FF"/><stop offset=".55" stop-color="#F2A33A"/><stop offset="1" stop-color="#FFD9A0"/></linearGradient></defs>
     <rect width="64" height="64" rx="16" fill="var(--logo-bg)"/>
-    <path d="M44.5 18.6A19 19 0 1 0 44.5 45.4" fill="none" stroke="var(--logo-ring)" stroke-width="7" stroke-linecap="round"/>
-    <path d="M27 37.5 52 24.5 45 41.5 39.5 36.5Z" fill="var(--logo-path)"/>
-    <path d="M39.5 36.5 52 24.5 35.5 38.8Z" fill="#000" fill-opacity=".22"/>
+    <path d="M44.5 21.5A16.5 16.5 0 1 0 32 47.5" fill="none" stroke="var(--logo-ring)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M32 47.5H54" stroke="url(#${id})" stroke-width="6.5" stroke-linecap="round"/>
   </svg>`;
 }

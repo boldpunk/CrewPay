@@ -2,7 +2,7 @@
 import PDFDocument from 'pdfkit';
 import { fileURLToPath } from 'node:url';
 
-const FONT = fileURLToPath(new URL('../../server/fonts/Onest-400.woff', import.meta.url));
+const FONT = fileURLToPath(new URL('../../server/fonts/Geologica-400.woff', import.meta.url));
 
 /** [y (pdf.js, снизу), x, текст] — координаты как в настоящей выгрузке. */
 const ITEMS: [number, number, string][] = [

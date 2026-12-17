@@ -1,2 +1,2 @@
-Onest, Unbounded, JetBrains Mono — Google Fonts, лицензия SIL Open Font License 1.1 (https://openfontlicense.org).
-Используются в PDF-отчётах.
+Geologica — Google Fonts (через @fontsource/geologica, кириллица + латиница склеены в один файл), лицензия SIL Open Font License 1.1 (https://openfontlicense.org).
+Используется в PDF-отчётах.

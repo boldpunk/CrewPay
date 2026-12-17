@@ -4,65 +4,56 @@
 <head>
 <meta charset="utf-8" />
 <style>
-  @font-face { font-family: Unbounded; font-weight: 600; src: url(../../server/fonts/Unbounded-600.woff); }
-  @font-face { font-family: Onest; font-weight: 400; src: url(../../server/fonts/Onest-400.woff); }
-  @font-face { font-family: Onest; font-weight: 600; src: url(../../server/fonts/Onest-600.woff); }
-  @font-face { font-family: Onest; font-weight: 700; src: url(../../server/fonts/Onest-700.woff); }
-  @font-face { font-family: JBM; font-weight: 400; src: url(../../server/fonts/JetBrainsMono-400.woff); }
+  @font-face { font-family: G; font-weight: 400; src: url(../../node_modules/@fontsource/geologica/files/geologica-cyrillic-400-normal.woff2); unicode-range: U+0400-045F; }
+  @font-face { font-family: G; font-weight: 400; src: url(../../node_modules/@fontsource/geologica/files/geologica-latin-400-normal.woff2); unicode-range: U+0000-00FF,U+2000-206F; }
+  @font-face { font-family: G; font-weight: 600; src: url(../../node_modules/@fontsource/geologica/files/geologica-cyrillic-600-normal.woff2); unicode-range: U+0400-045F; }
+  @font-face { font-family: G; font-weight: 600; src: url(../../node_modules/@fontsource/geologica/files/geologica-latin-600-normal.woff2); unicode-range: U+0000-00FF,U+2000-206F; }
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1200px; height: 630px; }
   body {
-    position: relative;
-    overflow: hidden;
-    background: radial-gradient(900px 520px at 88% 30%, #123643 0%, #0d1b24 62%);
-    color: #f2f6f7;
-    font-family: Onest, sans-serif;
+    --x: 36%;
+    position: relative; overflow: hidden; color: #f4f7ff; font-family: G, sans-serif;
+    background: linear-gradient(180deg, #0a1440 0%, #12236b 78%, #1b2f86 100%);
   }
-  .orbit { position: absolute; right: -40px; top: -10px; }
-  .brand { position: absolute; left: 72px; top: 64px; display: flex; align-items: center; gap: 20px; }
-  .word { font-family: Unbounded; font-weight: 600; font-size: 44px; letter-spacing: -0.5px; }
-  .word span { color: #ff6a1f; }
-  h1 {
-    position: absolute; left: 72px; top: 176px; width: 720px;
-    font-family: Unbounded; font-weight: 600; font-size: 58px; line-height: 1.12; letter-spacing: -1px;
+  .glow {
+    position: absolute; left: 0; right: 0; bottom: 14px; height: 300px;
+    background:
+      radial-gradient(30% 75% at var(--x) 100%, rgba(255,214,150,.95) 0, rgba(247,170,70,.85) 22%, rgba(230,120,60,.45) 50%, rgba(150,80,70,0) 80%),
+      linear-gradient(90deg, transparent 0, transparent calc(var(--x) - 4%), rgba(96,136,222,.5) calc(var(--x) + 22%), rgba(132,168,236,.65) 100%);
+    -webkit-mask-image: linear-gradient(to top, #000 0, #000 14%, rgba(0,0,0,.5) 45%, transparent 100%);
   }
-  h1 em { font-style: normal; color: #3cc2b4; }
-  .sub { position: absolute; left: 72px; top: 392px; width: 660px; font-size: 25px; line-height: 1.4; color: #93a7b1; }
-  .chips { position: absolute; left: 72px; bottom: 52px; display: flex; gap: 12px; }
-  .chip {
-    padding: 11px 20px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.14);
-    font-size: 22px; font-weight: 600; color: #dbe6ea; background: rgba(255,255,255,0.04);
+  .horizon {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 14px;
+    background: linear-gradient(90deg, #060c2c 0, #0e1a55 calc(var(--x) - 6%), #f2a33a var(--x), #ffd9a0 calc(var(--x) + 3%), #cadbf3 calc(var(--x) + 12%), #cadbf3 100%);
   }
-  .domain { position: absolute; right: 84px; bottom: 62px; font-family: JBM; font-size: 26px; color: #93a7b1; }
-  .card {
-    position: absolute; right: 84px; top: 214px; width: 300px; padding: 26px 28px;
-    border-radius: 26px; background: rgba(255,255,255,0.06); border: 1.5px solid rgba(255,255,255,0.12);
-    backdrop-filter: blur(6px);
-  }
-  .row { display: flex; justify-content: space-between; font-size: 22px; color: #93a7b1; padding: 7px 0; }
-  .row b { font-family: JBM; font-weight: 400; color: #f2f6f7; }
-  .row.total { margin-top: 10px; padding-top: 16px; border-top: 1.5px solid rgba(255,255,255,0.12); color: #f2f6f7; font-weight: 600; }
-  .row.total b { color: #3cc2b4; }
+  .brand { position: absolute; left: 72px; top: 60px; display: flex; align-items: center; gap: 18px; font-weight: 600; font-size: 40px; letter-spacing: -0.02em; }
+  .copy { position: absolute; left: 72px; top: 156px; width: 640px; }
+  h1 { font-weight: 600; font-size: 66px; line-height: 1; letter-spacing: -0.04em; }
+  .sub { margin-top: 22px; width: 560px; font-size: 25px; line-height: 1.4; color: #a9b7e0; }
+  .sum { position: absolute; right: 72px; top: 352px; text-align: right; }
+  .sum span { display: block; font-size: 22px; color: #a9b7e0; }
+  .sum b { display: block; font-weight: 600; font-size: 64px; letter-spacing: -0.04em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .sum b small { font-size: 24px; font-weight: 400; color: #a9b7e0; letter-spacing: 0; margin-left: 8px; }
+  .legend { position: absolute; left: 60px; right: 60px; bottom: 34px; display: flex; justify-content: space-between; font-size: 22px; }
+  .tag { background: rgba(6,11,40,.74); color: #a9b7e0; padding: 6px 16px; border-radius: 999px; }
+  .tag b { color: #f2a33a; font-weight: 600; }
+  .tag.day b { color: #f4f7ff; }
+  .domain { position: absolute; right: 72px; top: 72px; font-size: 26px; color: #a9b7e0; }
 </style>
 </head>
 <body>
-  <svg class="orbit" width="560" height="560" viewBox="0 0 64 64" aria-hidden="true" opacity="0.32">
-    <path d="M44.5 18.6A19 19 0 1 0 44.5 45.4" fill="none" stroke="#3CC2B4" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M27 37.5 52 24.5 45 41.5 39.5 36.5Z" fill="none" stroke="#FF6A1F" stroke-width="1.2" stroke-linejoin="round"/>
-  </svg>
+  <div class="glow"></div>
+  <div class="horizon"></div>
   <div class="brand">
-    <svg width="76" height="76" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#16303b"/><path d="M44.5 18.6A19 19 0 1 0 44.5 45.4" fill="none" stroke="#3CC2B4" stroke-width="7" stroke-linecap="round"/><path d="M27 37.5 52 24.5 45 41.5 39.5 36.5Z" fill="#FF6A1F"/><path d="M39.5 36.5 52 24.5 35.5 38.8Z" fill="#C94E12"/></svg>
-    <div class="word">Crew<span>Pay</span></div>
+    <svg width="68" height="68" viewBox="0 0 64 64"><defs><linearGradient id="h" gradientUnits="userSpaceOnUse" x1="30" y1="0" x2="56" y2="0"><stop offset="0" stop-color="#F4F7FF"/><stop offset=".55" stop-color="#F2A33A"/><stop offset="1" stop-color="#FFD9A0"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#060c2c"/><path d="M44.5 21.5A16.5 16.5 0 1 0 32 47.5" fill="none" stroke="#F4F7FF" stroke-width="6.5" stroke-linecap="round"/><path d="M32 47.5H54" stroke="url(#h)" stroke-width="6.5" stroke-linecap="round"/></svg>
+    CrewPay
   </div>
-  <h1>Калькулятор <em>налёта</em> и&nbsp;зарплаты экипажа</h1>
-  <p class="sub">Для пилотов и бортпроводников: часы по каждому рейсу, сверка расчётного листка, <span style="white-space:nowrap">PDF-отчёт</span></p>
-  <div class="card">
-    <div class="row"><span>Налёт</span><b>78:40</b></div>
-    <div class="row"><span>Ночные</span><b>21:05</b></div>
-    <div class="row"><span>Праздничные</span><b>6:30</b></div>
-    <div class="row total"><span>Сверка листка</span><b>7/7 ✓</b></div>
-  </div>
-  <div class="chips"><span class="chip">Рейсы</span><span class="chip">Расчётные листки</span><span class="chip">PDF</span></div>
   <div class="domain">crewpay.uz</div>
+  <div class="copy">
+    <h1>Сколько придёт за&nbsp;месяц — до&nbsp;сума</h1>
+    <p class="sub">Налёт, ночные и праздничные часы, сверка расчётного листка — для пилотов и бортпроводников</p>
+  </div>
+  <div class="sum"><span>К выплате за декабрь</span><b>14 862 400<small>сум</small></b></div>
+  <div class="legend"><span class="tag">ночь <b>28:10</b> из 78:40 — 36 %</span><span class="tag day">день <b>50:30</b></span></div>
 </body>
 </html>
