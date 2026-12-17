@@ -147,7 +147,7 @@ export function createApp(opts: AppOptions) {
   const strict = secureHeaders({ crossOriginResourcePolicy: 'same-origin', ...frames });
   // Картинку превью и иконки показывают чужие сайты и мессенджеры.
   const shared = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
-  const SHARED = new Set(['/og.png', '/icon.svg', '/icon-192.png', '/icon-512.png']);
+  const SHARED = new Set(['/og.png', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']);
   app.use('*', (c, next) => (SHARED.has(c.req.path) ? shared(c, next) : strict(c, next)));
 
   // Все изменяющие запросы — только из своего приложения: заголовок, который нельзя отправить с чужого сайта без CORS.
