@@ -104,6 +104,8 @@ app.get('/legal/', (c) => c.redirect('/legal', 301));
 if (telegram) app.post('/telegram/webhook', webhookCallback(telegram.bot, 'hono', { secretToken: webhookSecret(BOT_TOKEN!) }));
 app.use('/assets/*', serveStatic({ root: STATIC_DIR, onFound: (_p, c) => c.header('cache-control', 'public, max-age=31536000, immutable') }));
 app.use('*', serveStatic({ root: STATIC_DIR }));
+// Нет такого файла (старый чанк после деплоя, опечатка) — честный 404, а не index.html под видом JS.
+app.get('*', async (c, next) => (c.req.path.startsWith('/assets/') || /\.[a-z0-9]{2,5}$/i.test(c.req.path) ? c.text('Not found', 404) : next()));
 // Одностраничное приложение: всё, что не файл и не API, отдаёт index.html.
 app.get('*', serveStatic({ root: STATIC_DIR, path: 'index.html' }));
 

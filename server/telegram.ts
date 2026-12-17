@@ -814,6 +814,13 @@ export function createTelegram(o: TelegramOptions) {
         { command: 'invite', description: 'Пригласить коллег' },
         { command: 'help', description: 'Как пользоваться' },
       ]);
+      // Тексты профиля бота: то, что видно до «Старт» и в поиске. Ошибка здесь не мешает запуску.
+      const [desc] = await bot.api.getMyDescription().then((d) => [d.description]).catch(() => [null]);
+      if (desc !== BOT_DESCRIPTION)
+        await Promise.all([
+          bot.api.setMyDescription(BOT_DESCRIPTION),
+          bot.api.setMyShortDescription(BOT_SHORT_DESCRIPTION),
+        ]).catch((e) => console.error('telegram description:', e));
       if (app)
         await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: '➕ Рейс', web_app: { url: app } } }).catch((e) => console.error('telegram menu:', e));
       if (webhookUrl) {
@@ -830,6 +837,15 @@ export function createTelegram(o: TelegramOptions) {
     },
   };
 }
+
+export const BOT_DESCRIPTION =
+  'CrewPay — налёт и зарплата экипажа в Telegram.\n\n' +
+  '✈️ Добавляйте рейсы одной строкой или в мини-приложении — ночные, праздничные часы и Dead Head посчитаются сами.\n' +
+  '💰 Итог месяца: сколько придёт на руки и когда.\n' +
+  '🧾 Сверка расчётного листка — пришлите PDF.\n' +
+  '📅 Рейсы в календаре телефона.\n\n' +
+  'Нажмите «Старт», чтобы начать.';
+export const BOT_SHORT_DESCRIPTION = 'Налёт и зарплата пилотов и бортпроводников: рейсы, итог месяца, сверка листка. crewpay.uz';
 
 function plural(n: number): string {
   const a = n % 10;
