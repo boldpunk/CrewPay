@@ -9,3 +9,7 @@ dist-server
 .scratch
 .env
 public/ocr
+
+# impeccable: local captures and decision sketches
+.impeccable/review/
+.impeccable/mocks/
