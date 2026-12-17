@@ -1,6 +1,8 @@
 // Telegram-бот CrewPay: тот же аккаунт, те же расчёты, что на сайте.
 // Работает через вебхук (POST /telegram/webhook) — несколько экземпляров и перезапуски не мешают друг другу.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { Bot, type BotConfig, type Context, InlineKeyboard, InputFile, Keyboard } from 'grammy';
 import { findPosition } from '../src/calc/engine';
@@ -36,7 +38,7 @@ import { calendarLinks } from './calendar';
 import type { DB } from './db';
 import { PayslipError, storePayslip } from './payslips';
 import { renderReport } from './report';
-import { orders, payslips, profiles, users } from './schema';
+import { appSettings, orders, payslips, profiles, users } from './schema';
 import { type PaymentsConfig, type Provider, createOrder, enabledProviders } from './payments';
 import { REF_BONUS_DAYS, referralOf, setAccess } from './subscription';
 
@@ -792,6 +794,21 @@ export function createTelegram(o: TelegramOptions) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
 
+  /** Аватар бота — из public/telegram-avatar.png; ставим только когда файл изменился. */
+  async function syncAvatar() {
+    const file = await readFile(fileURLToPath(new URL('../dist/telegram-avatar.png', import.meta.url))).catch(() => null);
+    if (!file) return;
+    const hash = createHash('sha256').update(file).digest('hex').slice(0, 16);
+    const [row] = await o.db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, 'bot_avatar')).limit(1);
+    if (row?.value === hash) return;
+    await bot.api.setMyProfilePhoto({ type: 'static', photo: new InputFile(file, 'crewpay.png') });
+    await o.db
+      .insert(appSettings)
+      .values({ key: 'bot_avatar', value: hash })
+      .onConflictDoUpdate({ target: appSettings.key, set: { value: hash, updatedAt: new Date() } });
+    console.log('telegram: аватар бота обновлён');
+  }
+
   return {
     bot,
     notifyNewUser,
@@ -829,6 +846,7 @@ export function createTelegram(o: TelegramOptions) {
           bot.api.setMyDescription(BOT_DESCRIPTION),
           bot.api.setMyShortDescription(BOT_SHORT_DESCRIPTION),
         ]).catch((e) => console.error('telegram description:', e));
+      await syncAvatar().catch((e) => console.error('telegram avatar:', e));
       if (app)
         await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: '➕ Рейс', web_app: { url: app } } }).catch((e) => console.error('telegram menu:', e));
       if (webhookUrl) {
