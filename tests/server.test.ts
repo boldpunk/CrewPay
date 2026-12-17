@@ -841,7 +841,7 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     try {
       // Не подключён.
       await text(701, 'привет');
-      expect(lastText()).toContain('не подключён');
+      expect(lastText()).toContain('Вы ещё не в CrewPay');
 
       cookie = '';
       const r = await register({ email: 'botuser@example.com', password: 'password1' });
@@ -956,6 +956,17 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       // Календарь: ссылка подписки и кнопка Google.
       await text(701, '/calendar');
       expect(lastText()).toMatch(/crewpay\.test\/cal\/[A-Za-z0-9_-]{32}\.ics/);
+
+      // Без Pro: заглушка с кнопкой «пригласить коллегу» → ссылка-приглашение.
+      const proUntil = (await pool.query(`select pro_until, pro_source from users where id = $1`, [userId])).rows[0];
+      await pool.query(`update users set pro_until = null where id = $1`, [userId]);
+      await text(701, '/month');
+      const gate = [...sent].reverse().find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;
+      expect(gate.body.text).toContain('в CrewPay Pro');
+      expect(gate.body.reply_markup.inline_keyboard.flat().some((b: { callback_data?: string }) => b.callback_data === 'inv')).toBe(true);
+      await click(701, 'inv');
+      expect(lastText()).toContain('+14 дней Pro');
+      await pool.query(`update users set pro_until = $2 where id = $1`, [userId, proUntil.pro_until]);
 
       // Приглашение: ссылка; незнакомец по ссылке t.me/…?start=ref_… получает кнопку регистрации.
       await text(701, '/invite');

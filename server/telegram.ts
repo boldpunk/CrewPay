@@ -147,8 +147,8 @@ export function createTelegram(o: TelegramOptions) {
     const u = await userByTelegram(o.db, ctx.from.id);
     if (!u) {
       await ctx.reply(
-        'Telegram ещё не подключён к аккаунту CrewPay.\n\nНа сайте: <b>Профиль → Telegram-бот → Подключить</b>. Ссылка откроет этот чат и всё свяжет.',
-        { parse_mode: 'HTML', reply_markup: linkHint() },
+        'Вы ещё не в CrewPay.\n\n📝 <b>Новый аккаунт</b> — регистрация прямо в Telegram, бот подключится сам.\n🔗 <b>Уже есть аккаунт</b> — на сайте: Профиль → Telegram-бот → Подключить.',
+        { parse_mode: 'HTML', reply_markup: joinKb() },
       );
       return null;
     }
@@ -165,6 +165,7 @@ export function createTelegram(o: TelegramOptions) {
   async function requirePro(ctx: Context, u: BotUser, what: string): Promise<boolean> {
     if (botAccess(o.admins, u).plan.pro) return true;
     const v = proView(u);
+    v.kb.row().text('🎁 Pro бесплатно — пригласить коллегу', 'inv');
     await ctx.reply(`${what} — в CrewPay Pro.\n\n${v.text}`, { parse_mode: 'HTML', reply_markup: v.kb });
     return false;
   }
@@ -266,6 +267,13 @@ export function createTelegram(o: TelegramOptions) {
     const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('CrewPay — налёт и зарплата экипажа по Положению: считает до тийина и сверяет с листком. Регистрируйся по ссылке — нам обоим по 2 недели Pro.')}`;
     return { text, kb: new InlineKeyboard().url('📤 Отправить коллеге', share) };
   }
+  bot.callbackQuery('inv', async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const u = await who(ctx);
+    if (!u) return;
+    const v = await inviteText(u);
+    await ctx.reply(v.text, { parse_mode: 'HTML', reply_markup: v.kb, link_preview_options: { is_disabled: true } });
+  });
   bot.command(['invite', 'ref'], async (ctx) => {
     const u = await who(ctx);
     if (!u) return;
