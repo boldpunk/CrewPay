@@ -37,6 +37,7 @@ import {
 import { calendarLinks } from './calendar';
 import type { DB } from './db';
 import { PayslipError, storePayslip } from './payslips';
+import { renderMonthCard } from './card';
 import { renderReport } from './report';
 import { appSettings, orders, payslips, profiles, users } from './schema';
 import { type PaymentsConfig, type Provider, createOrder, enabledProviders } from './payments';
@@ -411,7 +412,20 @@ export function createTelegram(o: TelegramOptions) {
   const monthNav = (month: string) =>
     new InlineKeyboard()
       .text(`◀ ${monthName(shiftMonth(month, -1)).split(' ')[0]}`, `m:${shiftMonth(month, -1)}`)
-      .text(`${monthName(shiftMonth(month, 1)).split(' ')[0]} ▶`, `m:${shiftMonth(month, 1)}`);
+      .text(`${monthName(shiftMonth(month, 1)).split(' ')[0]} ▶`, `m:${shiftMonth(month, 1)}`)
+      .row()
+      .text('🖼 Карточкой', `card:${month}`);
+
+  /** Картинка «Итог месяца» или null, если считать нечего. */
+  async function monthCard(u: BotUser, month: string): Promise<Buffer | null> {
+    const m = await loadMonth(o.db, u.id, month);
+    if (!m) return null;
+    const reg = await o.regulation();
+    const v = viewMonth(reg, month, m.state);
+    if (v.result.errors.length || !v.totals.count) return null;
+    const position = findPosition(reg, m.state.periods.at(-1)!.category, v.position)?.label;
+    return renderMonthCard({ month: monthName(month), position, net: v.result.net, ...v.totals });
+  }
 
   async function showMonth(ctx: Context) {
     const u = await who(ctx);
@@ -428,6 +442,16 @@ export function createTelegram(o: TelegramOptions) {
     if (!u || !botAccess(o.admins, u).plan.pro) return;
     const month = ctx.match[1];
     await ctx.editMessageText(await monthText(u, month), { parse_mode: 'HTML', reply_markup: monthNav(month) }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^card:(\d{4}-\d{2})$/, async (ctx) => {
+    const u = await who(ctx);
+    if (!u || !botAccess(o.admins, u).plan.pro) return ctx.answerCallbackQuery();
+    const month = ctx.match[1];
+    const png = await monthCard(u, month).catch((e) => (console.error('telegram card:', e), null));
+    if (!png) return ctx.answerCallbackQuery({ text: 'За этот месяц пока нечего показать — добавьте рейсы.', show_alert: true });
+    await ctx.answerCallbackQuery();
+    await ctx.replyWithPhoto(new InputFile(png, `crewpay-${month}.png`), { caption: `Итог за ${monthName(month)} · crewpay.uz` });
   });
 
   // ---------- журнал рейсов ----------
@@ -659,6 +683,8 @@ export function createTelegram(o: TelegramOptions) {
     const m = await loadMonth(o.db, u.id, u.month);
     if (!m) return false;
     const text = await monthText(u, u.month);
+    const png = await monthCard(u, u.month).catch((e) => (console.error('telegram card:', e), null));
+    if (png) await bot.api.sendPhoto(u.telegramId!, new InputFile(png, `crewpay-${u.month}.png`)).catch((e) => console.error('telegram card send:', e));
     await bot.api.sendMessage(u.telegramId!, `🗓 <b>Итог за ${monthName(u.month)}</b>\n\n${text}\n\n🧾 Придёт расчётный листок — пришлите PDF сюда, сверю построчно.`, { parse_mode: 'HTML' });
     return true;
   }

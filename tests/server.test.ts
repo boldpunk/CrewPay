@@ -795,7 +795,8 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       req.on('data', (c) => (raw += c));
       req.on('end', () => {
         const method = req.url!.split('/').pop()!;
-        const body = raw ? JSON.parse(raw) : {};
+        // Фото уходят multipart-формой — разбирать незачем, хватит факта отправки.
+        const body = !raw ? {} : req.headers['content-type']?.startsWith('multipart/') ? { multipart: raw.length } : JSON.parse(raw);
         sent.push({ method, body });
         const result = method === 'sendMessage' ? { message_id: sent.length, date: 0, chat: { id: body.chat_id, type: 'private' }, text: body.text } : true;
         res.setHeader('content-type', 'application/json');
@@ -921,6 +922,9 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       const monthly = sent.slice(b2).find((x) => x.method === 'sendMessage' && x.body.chat_id === 701)!;
       expect(monthly.body.text).toContain('Итог за');
       expect(monthly.body.text).toContain('пришлите PDF');
+      // Перед текстом — карточка «Итог месяца» картинкой.
+      expect(sent.slice(b2).findIndex((x) => x.method === 'sendPhoto')).toBeLessThan(sent.slice(b2).indexOf(monthly));
+      expect(sent.slice(b2).find((x) => x.method === 'sendPhoto')!.body.multipart).toBeGreaterThan(10_000);
       expect(await tg.tick(morning)).toBe(0);
       // День выплаты сдельной за этот месяц (30-е следующего, с переносом с выходных) — сколько придёт.
       const pay = paymentSchedule(reg, currentMonth())!;
