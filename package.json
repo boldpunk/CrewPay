@@ -15,7 +15,8 @@
     "dev:server": "tsx watch server/index.ts",
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist-server/index.mjs && rm -rf dist-server/fonts && cp -r server/fonts dist-server/fonts",
     "start": "node dist-server/index.mjs",
-    "predev": "node scripts/ocr-assets.mjs"
+    "predev": "node scripts/ocr-assets.mjs",
+    "e2e:tg": "node scripts/e2e/telegram.mjs"
   },
   "devDependencies": {
     "@tesseract.js-data/eng": "^1.0.0",

@@ -5459,3 +5459,107 @@ body.booted #view > .page > .sky {
     background: var(--primary-soft);
   }
 }
+
+/* История: итог года на небе */
+.year-sky {
+  border-radius: 24px;
+  padding: 14px 16px 0;
+}
+
+.year-sky .sky-lbl {
+  margin-top: 28px;
+}
+
+.year-sky .horizon {
+  margin: 0 -16px;
+}
+
+.year-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 16px;
+  margin: 22px 0 0;
+}
+
+.year-facts dt {
+  font-size: 12px;
+  color: var(--hero-muted);
+}
+
+.year-facts dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.year-cmp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 12px;
+}
+
+.muted-sky {
+  color: var(--hero-muted);
+}
+
+.tag-sky.up b {
+  color: #7ee2a8;
+}
+
+.tag-sky.down b {
+  color: #ffb4bd;
+}
+
+.year-sky .sky-legend {
+  margin-top: 40px;
+}
+
+.sky-nav .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* демо для гостя */
+.btn.btn-sky {
+  margin-top: 22px;
+  background: var(--hero-ink);
+  color: var(--night);
+  border-color: transparent;
+}
+
+.btn.btn-sky:hover {
+  background: #ffffff;
+}
+
+.demo-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(242, 163, 58, 0.18);
+  color: var(--haze);
+  min-width: 44px;
+  text-align: center;
+}
+
+.demo-page .ft-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.demo-cta h2 {
+  font-size: 20px;
+  margin: 0 0 6px;
+}
+
+.demo-cta .btn {
+  margin: 14px 0 8px;
+  width: 100%;
+  justify-content: center;
+}
+
+.demo-cta .small {
+  margin: 0;
+}

@@ -3044,6 +3044,66 @@ function entryHours(h: HistoryEntry): { hours: number; night: number } {
 }
 
 let historyMetric: 'net' | 'hours' = 'net';
+let historyYear: number | null = null;
+
+function yearStats(year: number) {
+  const list = history.filter((h) => Number(h.month.slice(0, 4)) === year);
+  const net = list.reduce((s, h) => s + h.net, 0);
+  const hours = list.reduce((s, h) => s + entryHours(h).hours, 0);
+  const night = list.reduce((s, h) => s + entryHours(h).night, 0);
+  const best = [...list].sort((a, b) => b.net - a.net)[0];
+  const most = [...list].sort((a, b) => entryHours(b).hours - entryHours(a).hours)[0];
+  return { list, net, hours, night, best, most };
+}
+
+/** Итог года: небо, горизонт — доля ночных часов за год. */
+function yearSkyHtml(): string {
+  if (!history.length) return '';
+  const years = [...new Set(history.map((h) => Number(h.month.slice(0, 4))))].sort((a, b) => a - b);
+  if (historyYear == null || !years.includes(historyYear)) historyYear = years[years.length - 1];
+  const y = historyYear;
+  const cur = yearStats(y);
+  const prev = yearStats(y - 1);
+  const n = cur.list.length;
+  const share = cur.hours > 0 ? Math.min(1, cur.night / cur.hours) : 0;
+  const hm = (h: number) => formatDuration(Math.round(h * 60));
+  // Сравнение — по среднему за месяц, чтобы неполный год не выглядел провалом.
+  const cmp = (a: number, b: number, label: string) => {
+    if (!prev.list.length || !(b > 0)) return '';
+    const pct = Math.round(((a / n - b / prev.list.length) / (b / prev.list.length)) * 100);
+    if (!Number.isFinite(pct)) return '';
+    return `<span class="tag-sky ${pct >= 0 ? 'up' : 'down'}">${label} <b>${pct >= 0 ? '+' : '−'}${Math.abs(pct)}&nbsp;%</b></span>`;
+  };
+  const idx = years.indexOf(y);
+  return `
+    <div ${cur.hours > 0 ? `class="sky year-sky" style="--dawn-x:${(share * 100).toFixed(1)}%"` : 'class="sky year-sky no-dawn"'}>
+      <div class="sky-nav">
+        <button class="icon-btn" data-year="${years[idx - 1] ?? ''}" ${idx > 0 ? '' : 'disabled'} aria-label="Предыдущий год">${icon('chevron', 'icon rot90')}</button>
+        <b>${y} год</b>
+        <button class="icon-btn" data-year="${years[idx + 1] ?? ''}" ${idx < years.length - 1 ? '' : 'disabled'} aria-label="Следующий год">${icon('chevron', 'icon rot-90')}</button>
+      </div>
+      <div class="sky-lbl"><span>К выплате за ${y} · ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}</span></div>
+      <div class="sky-sum"><span>${moneyRounded(cur.net)}</span><small>сум</small></div>
+      <div class="sky-dates">в среднем <b>${moneyRounded(cur.net / n)}</b> в месяц${cur.hours > 0 ? ` · <b>${moneyRounded(cur.net / cur.hours)}</b> за лётный час` : ''}</div>
+      <dl class="year-facts">
+        <div><dt>Налёт</dt><dd>${fmtHours(cur.hours)} ч</dd></div>
+        <div><dt>Лучший месяц</dt><dd>${esc(monthLabel(cur.best.month, true))} · ${moneyRounded(cur.best.net)}</dd></div>
+        ${cur.most && cur.most.month !== cur.best.month ? `<div><dt>Больше всего налёта</dt><dd>${esc(monthLabel(cur.most.month, true))} · ${fmtHours(entryHours(cur.most).hours)} ч</dd></div>` : ''}
+      </dl>
+      ${
+        prev.list.length
+          ? `<div class="year-cmp"><span class="muted-sky">к ${y - 1} в среднем за месяц:</span>${cmp(cur.net, prev.net, 'доход')}${cmp(cur.hours, prev.hours, 'налёт')}</div>`
+          : ''
+      }
+      ${
+        cur.hours > 0
+          ? `<div class="sky-legend"><span class="tag-sky">ночь <b>${hm(cur.night)}</b> из ${hm(cur.hours)} — ${Math.round(share * 100)}&nbsp;%</span><span class="tag-sky day">день <b>${hm(cur.hours - cur.night)}</b></span></div>`
+          : ''
+      }
+      <div class="horizon" aria-hidden="true"></div>
+    </div>`;
+}
+
 
 function renderHistory(root: HTMLElement) {
   const last12 = [...history].sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
@@ -3052,28 +3112,9 @@ function renderHistory(root: HTMLElement) {
   const max = Math.max(...last12.map(value), 1);
   const avg = history.length ? history.reduce((s, h) => s + h.net, 0) / history.length : 0;
 
-  // Год: суммы, средний налёт и лучший месяц по выплате и по налёту.
-  const yearNet = last12.reduce((s, h) => s + h.net, 0);
-  const yearHours = last12.reduce((s, h) => s + entryHours(h).hours, 0);
-  const yearNight = last12.reduce((s, h) => s + entryHours(h).night, 0);
+  // Календарный год: сумма, налёт, ночные, лучший месяц и сравнение с прошлым годом — на небе.
   const best = [...last12].sort((a, b) => b.net - a.net)[0];
-  const most = [...last12].sort((a, b) => entryHours(b).hours - entryHours(a).hours)[0];
-  const perHour = yearHours > 0 ? yearNet / yearHours : 0;
-  const summary =
-    last12.length > 1
-      ? `
-    <div class="card year-card">
-      <div class="card-head">${icon('star')}<h2>${last12.length === 12 ? 'За 12 месяцев' : `За ${last12.length} ${plural(last12.length, 'месяц', 'месяца', 'месяцев')}`}</h2></div>
-      <div class="year-grid">
-        <div><span class="muted small">к выплате</span><b>${moneyRounded(yearNet)}</b><small class="muted">сум</small></div>
-        <div><span class="muted small">налёт</span><b>${fmtHours(yearHours)}</b><small class="muted">ч · ночь ${fmtHours(yearNight)}</small></div>
-        <div><span class="muted small">в среднем за час</span><b>${moneyRounded(perHour)}</b><small class="muted">сум к выплате</small></div>
-        <div><span class="muted small">лучший месяц</span><b>${esc(monthLabel(best.month, true))} ${best.month.slice(0, 4)}</b><small class="muted">${moneyRounded(best.net)} сум</small></div>
-        ${most.month !== best.month ? `<div><span class="muted small">больше всего налёта</span><b>${esc(monthLabel(most.month, true))} ${most.month.slice(0, 4)}</b><small class="muted">${fmtHours(entryHours(most).hours)} ч</small></div>` : ''}
-      </div>
-    </div>`
-      : '';
-
+  const summary = yearSkyHtml();
   const chart =
     last12.length > 1
       ? `
@@ -3147,6 +3188,14 @@ function renderHistory(root: HTMLElement) {
       ${account ? `<div class="card" id="slips"><div class="card-head">${icon('receipt')}<h2>Расчётные листки</h2></div><div class="skeleton"><i></i><i></i><i></i></div></div>` : ''}
     </section>`;
   if (account) loadSlips(root);
+  root.querySelectorAll<HTMLButtonElement>('[data-year]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (!b.dataset.year) return;
+      historyYear = Number(b.dataset.year);
+      haptic.tick();
+      renderHistory(root);
+    }),
+  );
   root.querySelectorAll<HTMLButtonElement>('[data-metric]').forEach((b) =>
     b.addEventListener('click', () => {
       historyMetric = b.dataset.metric as 'net' | 'hours';
@@ -3853,6 +3902,7 @@ function bindAdmin(root: HTMLElement) {
 
 /** Всё, кроме страницы условий, закрыто до решения администратора. */
 function renderGate(root: HTMLElement) {
+  if (access === 'guest' && demoOn) return renderDemo(root);
   let body: string;
   if (access === 'pending')
     body = `
@@ -3894,6 +3944,7 @@ function renderGate(root: HTMLElement) {
           ? `<div class="gate-hero sky land-sky" style="--dawn-x:34%">
         <h1>Сколько придёт за&nbsp;месяц&nbsp;— до&nbsp;сума</h1>
         <p>Калькулятор налёта и зарплаты для пилотов и бортпроводников: рейсы, ночные и праздничные часы, сверка расчётного листка.</p>
+        <button type="button" class="btn btn-sky" data-demo>${icon('eye')}Посмотреть на примере</button>
         <div class="sky-legend" aria-hidden="true"><span class="tag-sky">ночь <b>28:10</b> из 82:30 — 34&nbsp;%</span><span class="tag-sky day">день <b>54:20</b></span></div>
         <div class="horizon" aria-hidden="true"></div>
       </div>`
@@ -3910,6 +3961,12 @@ function renderGate(root: HTMLElement) {
     </section>`;
 
   if (access === 'guest') bindAuth(root);
+  $('[data-demo]', root)?.addEventListener('click', () => {
+    demoOn = true;
+    haptic.tap();
+    renderView();
+    window.scrollTo({ top: 0 });
+  });
   $('[data-land-register]', root)?.addEventListener('click', () => {
     authMode = 'register';
     renderView();
@@ -3954,6 +4011,99 @@ const LANDING_FEATURES: [string, string, string][] = [
   ['calendar', 'Календарь и отчёты', 'Рейсы в календаре телефона, PDF-отчёт за месяц, бланк OTP для бригадиров.'],
   ['history', 'История и годовой итог', 'Все месяцы в одном месте: налёт, суммы, лучший месяц года.'],
 ];
+
+// ---------- демо для гостя: выдуманный месяц, без ставок и без сервера ----------
+
+let demoOn = false;
+
+const DEMO_FLIGHTS: [number, string, string, string, boolean][] = [
+  [2, 'TAS-DXB', '3:40', '1:10', false],
+  [2, 'DXB-TAS', '3:15', '2:05', false],
+  [5, 'TAS-IST', '5:20', '0:00', false],
+  [6, 'IST-TAS', '4:55', '3:30', false],
+  [10, 'TAS-SVO', '4:10', '0:40', true],
+  [11, 'SVO-TAS', '3:55', '3:10', false],
+  [15, 'TAS-ICN', '6:20', '2:50', false],
+  [16, 'ICN-TAS', '7:05', '4:20', false],
+  [21, 'TAS-ALA', '1:35', '0:00', false],
+  [21, 'ALA-TAS', '1:30', '1:05', false],
+];
+
+function renderDemo(root: HTMLElement) {
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const fl = DEMO_FLIGHTS.map(([d, route, block, night, dh], i) => ({
+    id: `demo${i}`,
+    date: `${ym}-${String(d).padStart(2, '0')}`,
+    route,
+    block,
+    night,
+    duty: '',
+    dh,
+  }));
+  const flown = fl.filter((f) => !f.dh);
+  const total = flown.reduce((a, f) => a + parseDuration(f.block), 0);
+  const night = flown.reduce((a, f) => a + parseDuration(f.night), 0);
+  const dhMin = fl.filter((f) => f.dh).reduce((a, f) => a + parseDuration(f.block), 0);
+  const share = total ? night / total : 0;
+  const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  root.innerHTML = `
+    <section class="page demo-page">
+      <h1 class="sr-only">Пример CrewPay</h1>
+      <div class="sky sky-month" style="--dawn-x:${(share * 100).toFixed(1)}%">
+        <div class="sky-nav">
+          <button class="icon-btn" data-demo-exit aria-label="Назад">${icon('chevron', 'icon rot90')}</button>
+          <b>${esc(monthLabel(ym))}</b>
+          <span class="demo-tag">пример</span>
+        </div>
+        <div class="sky-lbl"><span>К выплате ${esc(monthFor(ym))}</span></div>
+        <div class="sky-sum">${skySum(18_640_250)}</div>
+        <div class="sky-dates">выдуманный командир ВС · <b>${fl.length} рейсов</b></div>
+        <div class="sky-legend">
+          <span class="tag-sky">ночь <b>${formatDuration(night)}</b> из ${formatDuration(total)} — ${Math.round(share * 100)}&nbsp;%</span>
+          <span class="tag-sky day">день <b>${formatDuration(total - night)}</b></span>
+        </div>
+        <div class="horizon" aria-hidden="true"></div>
+      </div>
+
+      <div class="card">
+        <div class="ft-grid">
+          <div class="ft-tile main"><span class="ft-label">${icon('plane')}Налёт</span><b>${formatDuration(total)}</b></div>
+          <div class="ft-tile"><span class="ft-label">${icon('moon')}Ночные</span><b>${formatDuration(night)}</b></div>
+          <div class="ft-tile"><span class="ft-label">${icon('plane')}DH</span><b>${formatDuration(dhMin)}</b></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">${icon('plane')}<h2>Журнал</h2><span class="muted small head-note">${fl.length} рейсов</span></div>
+        <ul class="quick-list">${fl
+          .map(
+            (f) => `<li class="flight quick-flight${f.dh ? ' is-dh' : ''}">
+              <span class="qf-date">${dm(f.date)}</span>
+              <b class="qf-route">${f.dh ? 'DH ' : ''}${esc(f.route)}</b>
+              <span class="qf-time">${esc(f.block)}${parseDuration(f.night) > 0 ? `<small>ночь ${esc(f.night)}</small>` : ''}</span>
+              ${miniHorizon(f)}
+            </li>`,
+          )
+          .join('')}</ul>
+      </div>
+
+      <div class="card demo-cta">
+        <h2>Так будет выглядеть ваш месяц</h2>
+        <p class="muted">Рейсы — после полёта, в боте или скриншотом ростера. Налёт, ночные, сумма к выплате и сроки выплат посчитаются сами, по вашей должности и ставке.</p>
+        <button class="btn primary" data-demo-register>${icon('sparkle')}${planInfo?.trialDays ? `Попробовать ${planInfo.trialDays} ${plural(planInfo.trialDays, 'день', 'дня', 'дней')} бесплатно` : 'Зарегистрироваться'}</button>
+        <p class="muted small">Все имена, рейсы и суммы на этой странице выдуманы.</p>
+      </div>
+    </section>`;
+  const exit = (register: boolean) => {
+    demoOn = false;
+    if (register) authMode = 'register';
+    renderView();
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  };
+  $('[data-demo-exit]', root)?.addEventListener('click', () => exit(false));
+  $('[data-demo-register]', root)?.addEventListener('click', () => exit(true));
+}
 
 function landingHtml(): string {
   const days = planInfo?.trialDays ?? 0;
