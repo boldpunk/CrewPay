@@ -5353,3 +5353,109 @@ body.booted #view > .page > .sky {
     margin: 0 -16px;
   }
 }
+
+/* OTP: прогресс и «Следующий пункт» */
+.otp-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 220px;
+  margin-left: 12px;
+}
+
+.otp-prog {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.otp-prog i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+  transition: width 0.4s var(--ease-out);
+}
+
+.otp-next {
+  position: sticky;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 10px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--r-lg);
+  background: var(--night);
+  color: var(--hero-ink);
+  box-shadow: var(--shadow-lg);
+}
+
+.otp-next-lbl {
+  flex: 1 1 160px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.otp-next-lbl .otp-no {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--hero-ink);
+}
+
+.otp-next-acts {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.otp-next .btn.ghost {
+  color: var(--hero-muted);
+}
+
+.otp-next .btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hero-ink);
+}
+
+.otp-next .btn.primary {
+  background: var(--hero-ink);
+  color: var(--night);
+}
+
+.otp-next .otp-now {
+  font-weight: 600;
+}
+
+.otp-next.done {
+  justify-content: center;
+  font-size: 14px;
+  color: var(--hero-muted);
+}
+
+.otp-next.done .icon {
+  color: var(--ok);
+}
+
+@media (min-width: 960px) {
+  .otp-next {
+    bottom: 16px;
+  }
+}
+
+.otp-item.flash {
+  animation: otp-flash 0.9s var(--ease-out);
+}
+
+@keyframes otp-flash {
+  from {
+    background: var(--primary-soft);
+  }
+}

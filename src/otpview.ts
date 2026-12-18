@@ -143,6 +143,7 @@ function touch(r: OtpReport, ctx: OtpCtx) {
 // ---------- экран ----------
 
 let editing: string | null = null;
+let clock = 0;
 
 const newId = () => `otp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const nowHm = () => {
@@ -166,6 +167,59 @@ function durationBadge(r: OtpReport, no: string): string {
   const over = norm != null && d > norm;
   return `<span class="otp-dur${over ? ' over' : ''}">${d} мин${norm != null ? ` · норма ${norm}` : ''}</span>`;
 }
+
+/** Пункты, которые пользователь пропустил кнопкой «Дальше» (до конца сеанса). */
+const skipped = new Map<string, Set<string>>();
+
+/** Следующий незаполненный пункт по порядку бланка и какая его часть пуста. */
+function nextStep(r: OtpReport): { it: OtpItem; part: number } | null {
+  const skip = skipped.get(r.id);
+  for (const it of OTP_ITEMS) {
+    const v = r.values[it.no] ?? '';
+    if (v === NA || skip?.has(it.no) || /опционально/i.test(it.label)) continue;
+    if (it.kind === 'range' || it.kind === 'pair') {
+      const [a = '', b = ''] = v.split('/');
+      if (!a) return { it, part: 0 };
+      if (!b) return { it, part: 1 };
+    } else if (!v) return { it, part: 0 };
+  }
+  return null;
+}
+
+/** Подпись шага: «Клининг — окончание», «Прибытие 1 автобуса». */
+function stepLabel(it: OtpItem, part: number): string {
+  if (it.kind === 'range') return `${it.label.replace(/\.?\s*Начало\/окончание$/i, '')} — ${part ? 'окончание' : 'начало'}`;
+  if (it.kind === 'pair') {
+    const m = /^(.*?)(\d)\s*автобуса\/(\d)\s*автобуса$/i.exec(it.label);
+    return m ? `${m[1]}${m[part ? 3 : 2]} автобуса` : `${it.label} — ${part ? '2-й' : '1-й'}`;
+  }
+  return it.label;
+}
+
+function nextBarHtml(r: OtpReport, esc: OtpCtx['esc']): string {
+  const n = nextStep(r);
+  if (!n) return `<div class="otp-next done" id="otp-next">${icon('check')}<span>Все пункты заполнены — можно отправлять</span></div>`;
+  const timed = n.it.kind === 'time' || n.it.kind === 'range' || n.it.kind === 'pair';
+  return `<div class="otp-next" id="otp-next" data-next-no="${esc(n.it.no)}" data-next-part="${n.part}">
+    <div class="otp-next-lbl"><span class="otp-no">${esc(n.it.no)}</span><span>${esc(stepLabel(n.it, n.part))}</span></div>
+    <div class="otp-next-acts">
+      <button type="button" class="btn ghost small" data-next-skip>Дальше</button>
+      <button type="button" class="btn primary" data-next-go>${timed ? `${icon('clock')}<span>Отметить <b class="otp-now">${nowHm()}</b></span>` : `${icon('edit')}<span>Ввести</span>`}</button>
+    </div>
+  </div>`;
+}
+
+function progressHtml(r: OtpReport): string {
+  const f = otpFilled(r);
+  return `<div class="otp-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${OTP_ITEMS.length}" aria-valuenow="${f}" aria-label="Заполнено пунктов"><i style="width:${((f / OTP_ITEMS.length) * 100).toFixed(1)}%"></i></div><span class="muted small">${f}/${OTP_ITEMS.length}</span>`;
+}
+
+const reverseRoute = (route: string) =>
+  route
+    .split(/\s*[-–—]\s*/)
+    .filter(Boolean)
+    .reverse()
+    .join('-');
 
 function itemRow(r: OtpReport, it: OtpItem, esc: OtpCtx['esc']): string {
   const v = r.values[it.no] ?? '';
@@ -237,7 +291,7 @@ function editorHtml(r: OtpReport, ctx: OtpCtx): string {
     <section class="page otp-page">
       <div class="otp-top">
         <button type="button" class="btn small ghost" data-otp-back>${icon('chevron', 'icon rot90')}<span>Все отчёты</span></button>
-        <span class="muted small" id="otp-progress">${otpFilled(r)}/${OTP_ITEMS.length}</span>
+        <div class="otp-progress" id="otp-progress">${progressHtml(r)}</div>
       </div>
       ${ctx.offlineChip()}
       <div class="card">
@@ -257,10 +311,12 @@ function editorHtml(r: OtpReport, ctx: OtpCtx): string {
         <textarea id="otp-notes" rows="3" maxlength="2000" placeholder="${esc(otpAutoNotes(r))}">${esc(r.notes)}</textarea>
         <p class="muted small">Пусто — в отчёт пойдёт фраза из подсказки. Подробности отклонений — в «Отчёте о рейсе» задания на полёт.</p>
       </div>
+      ${nextBarHtml(r, esc)}
       <div class="otp-actions">
         <button type="button" class="btn primary" data-otp-copy>${icon('copy')}<span>Скопировать текст</span></button>
         ${'share' in navigator ? `<button type="button" class="btn" data-otp-share>${icon('arrowUpRight')}<span>Отправить</span></button>` : ''}
         ${ctx.inTelegram ? '' : `<button type="button" class="btn" data-otp-print>${icon('printer')}<span>Печать</span></button>`}
+        <button type="button" class="btn" data-otp-reverse>${icon('refresh')}<span>Обратный рейс</span></button>
         <button type="button" class="btn ghost danger-text" data-otp-delete>${icon('trash')}<span>Удалить</span></button>
       </div>
     </section>`;
@@ -380,7 +436,9 @@ function bindEditor(root: HTMLElement, r: OtpReport, ctx: OtpCtx) {
   const { esc } = ctx;
   const refresh = () => {
     const p = root.querySelector('#otp-progress');
-    if (p) p.textContent = `${otpFilled(r)}/${OTP_ITEMS.length}`;
+    if (p) p.innerHTML = progressHtml(r);
+    const nb = root.querySelector('#otp-next');
+    if (nb) nb.outerHTML = nextBarHtml(r, esc);
     const d = root.querySelector('#otp-devs');
     if (d) d.innerHTML = devsHtml(r, esc);
     const notes = root.querySelector<HTMLTextAreaElement>('#otp-notes');
@@ -493,6 +551,66 @@ function bindEditor(root: HTMLElement, r: OtpReport, ctx: OtpCtx) {
         refresh();
       }
     });
+  });
+
+  // Панель «Следующий пункт»: одна кнопка ставит текущее время в следующий пустой пункт.
+  root.querySelector('.otp-page')?.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const bar = t.closest<HTMLElement>('#otp-next');
+    if (!bar?.dataset.nextNo) return;
+    const no = bar.dataset.nextNo;
+    const part = Number(bar.dataset.nextPart);
+    const li = root.querySelector<HTMLElement>(`.otp-item[data-no="${CSS.escape(no)}"]`);
+    if (!li) return;
+    if (t.closest('[data-next-skip]')) {
+      if (!skipped.has(r.id)) skipped.set(r.id, new Set());
+      skipped.get(r.id)!.add(no);
+      haptic.tick();
+      return refresh();
+    }
+    if (!t.closest('[data-next-go]')) return;
+    const inputs = [...li.querySelectorAll<HTMLInputElement>('.otp-time')];
+    if (!inputs.length) {
+      li.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      li.querySelector<HTMLInputElement>('input:not([disabled])')?.focus({ preventScroll: true });
+      return;
+    }
+    const input = inputs[part] ?? inputs[0];
+    input.value = nowHm();
+    input.classList.remove('invalid');
+    set(no, readRow(li));
+    li.classList.add('is-done');
+    li.classList.remove('flash');
+    void li.offsetWidth;
+    li.classList.add('flash');
+    haptic.ok();
+    refresh();
+  });
+  clearInterval(clock);
+  clock = window.setInterval(() => {
+    const now = root.querySelector('.otp-now');
+    if (!now?.isConnected) return clearInterval(clock);
+    now.textContent = nowHm();
+  }, 15_000);
+
+  root.querySelector('[data-otp-reverse]')?.addEventListener('click', () => {
+    const back: OtpReport = {
+      id: newId(),
+      date: r.date,
+      flightNo: '',
+      route: reverseRoute(r.route),
+      aircraft: r.aircraft,
+      values: {},
+      notes: '',
+      updatedAt: new Date().toISOString(),
+    };
+    store.reports.push(back);
+    touch(back, ctx);
+    editing = back.id;
+    haptic.tap();
+    renderOtp(root, ctx);
+    window.scrollTo({ top: 0 });
+    ctx.toast(back.route ? `Новый отчёт: ${back.route}` : 'Новый отчёт на ту же дату');
   });
 
   const notes = root.querySelector<HTMLTextAreaElement>('#otp-notes')!;
