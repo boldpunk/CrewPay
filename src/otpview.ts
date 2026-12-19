@@ -31,6 +31,8 @@ export interface OtpCtx {
   lastFlight(): { date: string; route: string } | null;
   offlineChip(): string;
   inTelegram: boolean;
+  /** Подключён ли Telegram — тогда бланк можно прислать в чат бота. */
+  telegramLinked(): boolean;
   isPro(): boolean;
   openPro(): void;
   confirm(msg: string, ok: string): Promise<boolean>;
@@ -318,6 +320,7 @@ function editorHtml(r: OtpReport, ctx: OtpCtx): string {
       <div class="otp-actions">
         <button type="button" class="btn primary" data-otp-copy>${icon('copy')}<span>Скопировать текст</span></button>
         ${'share' in navigator ? `<button type="button" class="btn" data-otp-share>${icon('arrowUpRight')}<span>Отправить</span></button>` : ''}
+        ${ctx.telegramLinked() ? `<button type="button" class="btn" data-otp-bot>${icon('receipt')}<span>PDF в чат бота</span></button>` : ''}
         ${ctx.inTelegram ? '' : `<button type="button" class="btn" data-otp-print>${icon('printer')}<span>Печать</span></button>`}
         <button type="button" class="btn" data-otp-reverse>${icon('refresh')}<span>Обратный рейс</span></button>
         <button type="button" class="btn ghost danger-text" data-otp-delete>${icon('trash')}<span>Удалить</span></button>
@@ -331,12 +334,17 @@ function devsHtml(r: OtpReport, esc: OtpCtx['esc']): string {
 }
 
 /** Печатный бланк: два рейса на листе, как в бумажном отчёте. */
-function printSheet(r: OtpReport, ctx: OtpCtx) {
-  const { esc } = ctx;
+/** Рейс и его пара за те же сутки (туда-обратно) — по порядку, как на бумажном бланке. */
+function sheetCols(r: OtpReport): OtpReport[] {
   const pair = [...store.reports]
     .filter((x) => x.id !== r.id && x.date && r.date && Math.abs(Date.parse(x.date) - Date.parse(r.date)) <= 86400000)
     .sort((a, b) => a.date.localeCompare(b.date))[0];
-  const cols = pair ? [r, pair].sort((a, b) => (a.date + a.updatedAt).localeCompare(b.date + b.updatedAt)) : [r];
+  return pair ? [r, pair].sort((a, b) => (a.date + a.updatedAt).localeCompare(b.date + b.updatedAt)) : [r];
+}
+
+function printSheet(r: OtpReport, ctx: OtpCtx) {
+  const { esc } = ctx;
+  const cols = sheetCols(r);
   const head = (x: OtpReport) => `${ddmm(x.date)}<br>${esc([x.flightNo, x.route].filter(Boolean).join(' / '))}`;
   let rows = '';
   for (const it of OTP_ITEMS) {
@@ -636,6 +644,21 @@ function bindEditor(root: HTMLElement, r: OtpReport, ctx: OtpCtx) {
     void navigator.share({ title: 'Отчёт OTP', text: text() }).catch(() => {});
   });
   root.querySelector('[data-otp-print]')?.addEventListener('click', () => printSheet(r, ctx));
+  root.querySelector<HTMLButtonElement>('[data-otp-bot]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!navigator.onLine) return ctx.toast('Нет сети — отправим, когда появится связь. Пока можно скопировать текст.');
+    btn.disabled = true;
+    try {
+      const cols = sheetCols(r);
+      await api.otpSend(cols);
+      haptic.ok();
+      ctx.toast(cols.length > 1 ? 'Бланк на оба рейса — в чате бота' : 'Бланк — в чате бота');
+    } catch (err) {
+      ctx.toast(err instanceof Error ? err.message : 'Не удалось отправить');
+    } finally {
+      btn.disabled = false;
+    }
+  });
   root.querySelector('[data-otp-delete]')?.addEventListener('click', async () => {
     if (!(await ctx.confirm('Удалить этот отчёт OTP?', 'Удалить'))) return;
     store.reports = store.reports.filter((x) => x.id !== r.id);

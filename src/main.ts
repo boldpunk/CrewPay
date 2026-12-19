@@ -2714,6 +2714,7 @@ function otpCtx(): OtpCtx {
     },
     offlineChip,
     inTelegram: !!telegramApp(),
+    telegramLinked: () => !!telegram?.linked || !!telegramApp(),
     confirm: (m, ok) => ask(m, ok, true),
   };
 }

@@ -844,6 +844,9 @@ export function createTelegram(o: TelegramOptions) {
     tick,
     stop: () => timer && clearInterval(timer),
     verifyInitData: (initData: string) => verifyInitData(o.token, initData),
+    sendDocument: async (chatId: number, file: Buffer, filename: string, caption: string) => {
+      await bot.api.sendDocument(chatId, new InputFile(file, filename), { caption });
+    },
     /** Имя бота для ссылок t.me/<имя>; известно после init(). */
     // До успешного init() (или если Telegram недоступен) grammY бросает исключение — сайт от этого падать не должен.
     username: () => {

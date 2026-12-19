@@ -135,6 +135,7 @@ describe('Парсер расчётного листка (синтетическ
 describe.skipIf(!URL_)('API (Postgres)', () => {
   const { db, pool } = connect(URL_ ?? 'postgres://x@localhost/x');
   const notified: string[] = [];
+  const docs: { chatId: number; size: number; filename: string; caption: string }[] = [];
   const app = createApp({
     db,
     regulation: async () => reg,
@@ -146,6 +147,7 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
       username: () => 'crewpay_test_bot',
       notifyNewUser: async (u) => void notified.push(u.email),
       verifyInitData: (d) => verifyInitData('123:TEST', d),
+      sendDocument: async (chatId, file, filename, caption) => void docs.push({ chatId, size: file.length, filename, caption }),
     },
     payments: {
       payme: { merchantId: 'merchant-1', key: 'payme-key' },
@@ -398,9 +400,19 @@ describe.skipIf(!URL_)('API (Postgres)', () => {
     await call('/api/otp/otp-abc123', { method: 'DELETE' });
     list = (await (await call('/api/otp')).json()).reports;
     expect(list).toHaveLength(0);
+    // PDF-бланк в чат бота: без Telegram — подсказка, с Telegram — документ на оба рейса.
+    const back = { ...rep, id: 'otp-def456', flightNo: 'XX102', route: 'BBB-AAA' };
+    expect((await call('/api/otp/send', { method: 'POST', json: { reports: [rep, back] } })).status).toBe(409);
+    await pool.query(`update users set telegram_id = 9001 where email = 'otp@example.com'`);
+    expect((await call('/api/otp/send', { method: 'POST', json: { reports: [{ id: 'x' }] } })).status).toBe(400);
+    expect((await call('/api/otp/send', { method: 'POST', json: { reports: [rep, back] } })).status).toBe(200);
+    expect(docs.at(-1)).toMatchObject({ chatId: 9001, filename: 'OTP_2026-06-28_XX101_AAA-BBB.pdf' });
+    expect(docs.at(-1)!.size).toBeGreaterThan(5000);
+    expect(docs.at(-1)!.caption).toContain('XX102 / BBB-AAA');
     // Отчёт OTP — функция Pro.
     await pool.query(`update users set pro_until = null, pro_source = null where email = 'otp@example.com'`);
     expect((await call('/api/otp/otp-abc123', { method: 'PUT', json: rep })).status).toBe(402);
+    expect((await call('/api/otp/send', { method: 'POST', json: { reports: [rep] } })).status).toBe(402);
   });
 
   it('защита от ботов: без решения, повтор, скрытое поле', async () => {

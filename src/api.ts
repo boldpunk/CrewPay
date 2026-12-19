@@ -213,6 +213,7 @@ export const api = {
   deleteMonth: (month: string) => req<{ ok: true }>(`api/months/${month}`, { method: 'DELETE' }),
   otpList: () => req<{ reports: OtpReport[] }>('api/otp'),
   otpSave: (r: OtpReport) => req<{ ok: true }>(`api/otp/${encodeURIComponent(r.id)}`, { method: 'PUT', json: r }),
+  otpSend: (reports: OtpReport[]) => req<{ ok: true }>('api/otp/send', { method: 'POST', json: { reports } }),
   otpDelete: (id: string) => req<{ ok: true }>(`api/otp/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   uploadPayslip: (file: File) => {
     const fd = new FormData();

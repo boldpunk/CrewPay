@@ -32,7 +32,8 @@ import type { DB } from './db';
 import { renderReport } from './report';
 import { monthKey, stateSchema, totalsOf } from './monthstate';
 import { months, orders, otpReports, payslips, profiles, proRequests, users } from './schema';
-import { sanitizeOtp } from '../src/calc/otp';
+import { otpNotes, sanitizeOtp } from '../src/calc/otp';
+import { otpFileName, renderOtpPdf } from './otppdf';
 import { calendarFeed, calendarLinks } from './calendar';
 
 export interface AppOptions {
@@ -61,6 +62,8 @@ export interface AppOptions {
     notifyPayslip?: (userId: string, parsed: Payslip) => Promise<void>;
     /** Приглашённый получил доступ → пригласившему сообщение о бонусе. */
     notifyReferral?: (referrer: { telegramId: number | null; until: Date } | null) => Promise<void>;
+    /** Отчёт OTP документом в чат бота. */
+    sendDocument?: (chatId: number, file: Buffer, filename: string, caption: string) => Promise<void>;
   };
 }
 
@@ -652,6 +655,31 @@ export function createApp(opts: AppOptions) {
       .insert(otpReports)
       .values({ userId: u.id, id: report.id, data: report, updatedAt: new Date() })
       .onConflictDoUpdate({ target: [otpReports.userId, otpReports.id], set: { data: report, updatedAt: new Date() } });
+    return c.json({ ok: true });
+  });
+
+  // Бланк PDF в чат бота: в Telegram нет печати, а файл можно переслать или распечатать позже.
+  app.post('/api/otp/send', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+    const u = requirePro(c);
+    const send = opts.telegram?.sendDocument;
+    if (!send) throw new HttpError(422, 'Бот сейчас недоступен');
+    if (!u.telegramId) throw new HttpError(409, 'Сначала подключите Telegram в профиле', 'telegram');
+    const body = (await c.req.json().catch(() => ({}))) as { reports?: unknown[] };
+    const reports = (Array.isArray(body.reports) ? body.reports.slice(0, 2) : []).map(sanitizeOtp).filter((r) => r !== null);
+    if (!reports.length) throw new HttpError(400, 'Некорректный отчёт');
+    const [p] = await db.select({ data: profiles.data }).from(profiles).where(eq(profiles.userId, u.id)).limit(1);
+    const crewName = String((p?.data as Record<string, unknown> | undefined)?.name ?? '').slice(0, 80);
+    const pdf = await renderOtpPdf(reports, crewName);
+    const caption = reports
+      .map((r) => [`📝 OTP ${r.date.split('-').reverse().join('.')} · ${[r.flightNo, r.route].filter(Boolean).join(' / ') || 'без номера'}`, otpNotes(r)].join('\n'))
+      .join('\n\n')
+      .slice(0, 1000);
+    try {
+      await send(u.telegramId, pdf, otpFileName(reports[0]), caption);
+    } catch (e) {
+      console.error('otp send:', e instanceof Error ? e.message : e);
+      throw new HttpError(422, 'Telegram не принял файл. Откройте чат с ботом, нажмите «Старт» и попробуйте ещё раз');
+    }
     return c.json({ ok: true });
   });
 
