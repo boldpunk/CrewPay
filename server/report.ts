@@ -475,12 +475,6 @@ export async function renderReport(reg: Regulation, input: ReportInput): Promise
       { lineBreak: false },
     );
     doc.font('body').fontSize(7.5).fillColor(C.muted).text(`Стр. ${i - range.start + 1} из ${range.count}`, M, fy + 9, { width: W, align: 'right', lineBreak: false });
-    doc.font('semi').fontSize(6.6);
-    const studioW = doc.widthOfString('boldstudio.uz');
-    doc.font('body').fontSize(6.6);
-    const creditW = doc.widthOfString('Дизайн и разработка — ');
-    doc.fillColor(C.muted).text('Дизайн и разработка — ', M + W - studioW - creditW, fy + 20, { lineBreak: false });
-    doc.font('semi').fontSize(6.6).fillColor(C.orange).text('boldstudio.uz', M + W - studioW, fy + 20, { link: 'https://boldstudio.uz', lineBreak: false });
     // клик по всей строке «Сформировано на сайте …» ведёт на сайт
     doc.link(M + 20, fy + 7, 260, 11, input.siteUrl);
   }

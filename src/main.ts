@@ -60,7 +60,6 @@ const IS_EMBED = import.meta.env.VITE_TARGET === 'embed';
 const CAN_PRINT = !IS_EMBED;
 const CAN_DOWNLOAD = !IS_EMBED;
 
-const CREDIT_URL = 'https://boldstudio.uz';
 
 // Ставки приходят с сервера только после того, как администратор открыл доступ.
 let reg!: Regulation;
@@ -414,12 +413,6 @@ function renderShell() {
           <span>© ${new Date().getFullYear()} CrewPay</span>
           <button class="footer-link" data-view="legal">Условия и контакты</button>
         </div>
-        <a class="credit" href="${CREDIT_URL}" target="_blank" rel="noopener">
-          <span>Дизайн и разработка —</span>
-          <b>@boldpunk</b>
-          <span class="credit-domain">boldstudio.uz</span>
-          ${icon('arrowUpRight', 'icon credit-arrow')}
-        </a>
       </div>
     </footer>
     ${open && telegramApp() && showOtp() ? `<nav class="tg-tabbar" aria-label="Разделы">
@@ -4159,7 +4152,6 @@ function renderLegal(root: HTMLElement) {
     l.email ? `<li>${icon('info')}<span>Email: <a href="mailto:${esc(l.email)}">${esc(l.email)}</a></span></li>` : '',
     tg ? `<li>${icon('arrowUpRight')}<span>Telegram: <a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">@${esc(tg)}</a></span></li>` : '',
     l.phone ? `<li>${icon('user')}<span>Телефон: <a href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${esc(l.phone)}</a></span></li>` : '',
-    `<li>${icon('arrowUpRight')}<span>Сайт разработчика: <a href="${CREDIT_URL}" target="_blank" rel="noopener">boldstudio.uz</a></span></li>`,
   ].join('');
   const sec = (n: number, title: string, body: string) => `<section class="legal-sec"><h2><span>${n}</span>${title}</h2>${body}</section>`;
 

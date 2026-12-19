@@ -1870,51 +1870,6 @@ body.typing .sticky-total {
   gap: 10px;
 }
 
-.credit {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-  text-decoration: none;
-  color: var(--ink-2);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 8px 12px 8px 16px;
-  background: var(--surface);
-  transition: border-color 0.15s;
-}
-
-.credit b {
-  color: var(--signal-ink);
-  font-weight: 650;
-}
-
-.credit-domain {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.credit-arrow {
-  width: 14px;
-  height: 14px;
-  transition: transform 0.15s;
-}
-
-.credit:hover {
-  border-color: var(--signal);
-}
-
-.credit:hover .credit-arrow {
-  transform: translate(2px, -2px);
-}
-
-@media (max-width: 420px) {
-  .credit-domain {
-    display: none;
-  }
-}
-
 /* ---------- toast & dialog ---------- */
 
 .toast {
