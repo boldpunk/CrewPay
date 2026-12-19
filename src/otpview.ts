@@ -146,12 +146,14 @@ let editing: string | null = null;
 let clock = 0;
 
 const newId = () => `otp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+/** Время в отчёте OTP — по UTC, как в документации рейса. */
 const nowHm = () => {
   const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 };
 const ddmm = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(2, 4)}` : '—');
-const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Сегодняшняя дата по UTC — чтобы дата отчёта не расходилась с временем в UTC около полуночи. */
+const utcIso = (d: Date) => d.toISOString().slice(0, 10);
 const AIRCRAFT: OtpAircraft[] = ['A320', 'A321', 'A330'];
 
 /** Норматив пункта для подсказки рядом с длительностью. */
@@ -204,7 +206,7 @@ function nextBarHtml(r: OtpReport, esc: OtpCtx['esc']): string {
     <div class="otp-next-lbl"><span class="otp-no">${esc(n.it.no)}</span><span>${esc(stepLabel(n.it, n.part))}</span></div>
     <div class="otp-next-acts">
       <button type="button" class="btn ghost small" data-next-skip>Дальше</button>
-      <button type="button" class="btn primary" data-next-go>${timed ? `${icon('clock')}<span>Отметить <b class="otp-now">${nowHm()}</b></span>` : `${icon('edit')}<span>Ввести</span>`}</button>
+      <button type="button" class="btn primary" data-next-go>${timed ? `${icon('clock')}<span>Отметить <b class="otp-now">${nowHm()}</b> UTC</span>` : `${icon('edit')}<span>Ввести</span>`}</button>
     </div>
   </div>`;
 }
@@ -302,6 +304,7 @@ function editorHtml(r: OtpReport, ctx: OtpCtx): string {
           <label class="field otp-wide"><span class="field-label">Направление</span><input type="text" data-head="route" value="${esc(r.route)}" placeholder="IST-TAS" autocapitalize="characters" maxlength="32" /></label>
         </div>
         <div class="otp-ac">${AIRCRAFT.map((a) => `<button type="button" class="chip${r.aircraft === a ? ' active' : ''}" data-ac="${a}">${a}</button>`).join('')}</div>
+        <p class="otp-utc">${icon('clock')}<span>Время в отчёте — <b>UTC</b>. Сейчас <b class="otp-now">${nowHm()}</b> UTC</span></p>
         <p class="muted small" id="otp-norms">Нормативы ${esc(n.label)}: уборка ${n.cleaning} мин, кейтеринг ${n.catering} мин, посадка ${n.boarding} мин.</p>
       </div>
       ${items}
@@ -344,7 +347,7 @@ function printSheet(r: OtpReport, ctx: OtpCtx) {
   w.className = 'otp-print';
   w.innerHTML = `<h2>Отчёт OTP — технологический график движения рейса</h2>
     <p class="sign">${esc(ctx.crewName())} <span>ФИО бп-бригадира, подпись</span></p>
-    <table><thead><tr><th></th><th>Технологический график</th>${cols.map((x) => `<th>Дата / № рейса направление<br><b>${head(x)}</b></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th></th><th>Технологический график<br><small>время UTC</small></th>${cols.map((x) => `<th>Дата / № рейса направление<br><b>${head(x)}</b></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
     <p><b>Примечания:</b> ${cols.map((x) => esc((cols.length > 1 ? `${x.flightNo || ddmm(x.date)}: ` : '') + otpNotes(x))).join('<br>')}</p>`;
   document.body.appendChild(w);
   document.body.classList.add('printing-otp');
@@ -404,7 +407,7 @@ export function renderOtp(root: HTMLElement, ctx: OtpCtx) {
 function bindList(root: HTMLElement, ctx: OtpCtx) {
   root.querySelector('[data-otp-new]')?.addEventListener('click', () => {
     const last = ctx.lastFlight();
-    const today = localIso(new Date());
+    const today = utcIso(new Date());
     const prev = [...store.reports].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     const r: OtpReport = {
       id: newId(),
@@ -588,9 +591,9 @@ function bindEditor(root: HTMLElement, r: OtpReport, ctx: OtpCtx) {
   });
   clearInterval(clock);
   clock = window.setInterval(() => {
-    const now = root.querySelector('.otp-now');
-    if (!now?.isConnected) return clearInterval(clock);
-    now.textContent = nowHm();
+    const now = root.querySelectorAll('.otp-now');
+    if (!now.length) return clearInterval(clock);
+    for (const n of now) n.textContent = nowHm();
   }, 15_000);
 
   root.querySelector('[data-otp-reverse]')?.addEventListener('click', () => {

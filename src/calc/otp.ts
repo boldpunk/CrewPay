@@ -125,7 +125,7 @@ export function otpFilled(r: Pick<OtpReport, 'values'>): number {
 export function otpText(r: OtpReport, crewName = ''): string {
   const date = r.date ? `${r.date.slice(8, 10)}.${r.date.slice(5, 7)}.${r.date.slice(2, 4)}` : '';
   const head = [date, [r.flightNo, r.route].filter(Boolean).join(' / '), r.aircraft].filter(Boolean).join(' · ');
-  const lines = ['Отчёт OTP — технологический график движения рейса', head];
+  const lines = ['Отчёт OTP — технологический график движения рейса', head, 'Время — UTC'];
   if (crewName) lines.push(`ФИО бп-бригадира: ${crewName}`);
   for (const i of OTP_ITEMS) {
     if (i.section && i.section !== 'Подготовка') lines.push('', i.section);

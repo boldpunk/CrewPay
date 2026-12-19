@@ -5518,3 +5518,25 @@ body.booted #view > .page > .sky {
 .demo-cta .small {
   margin: 0;
 }
+
+/* OTP: пометка, что время — UTC */
+.otp-utc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dawn) 14%, transparent);
+  color: var(--ink);
+  font-size: 13px;
+}
+.otp-utc .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--dawn);
+  flex: none;
+}
+.otp-utc b {
+  font-variant-numeric: tabular-nums;
+}

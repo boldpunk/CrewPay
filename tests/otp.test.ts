@@ -39,6 +39,7 @@ describe('otp', () => {
     expect(otpFilled(base)).toBe(6);
     const t = otpText(base, 'PETROVA A.');
     expect(t).toContain('28.06.26 · XX101 / AAA-BBB · A320');
+    expect(t).toContain('Время — UTC');
     expect(t).toContain('ФИО бп-бригадира: PETROVA A.');
     expect(t).toContain('4. Клининг. Начало/окончание: 21:38/21:48');
     expect(t).toContain('Примечания: Отклонений по графику движения рейса нет.');
