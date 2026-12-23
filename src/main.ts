@@ -2688,10 +2688,10 @@ function suggestionCard(): string {
     </button>`;
 }
 
-/** Раздел OTP — у бригадиров и инструкторов СБП; у кого отчёты уже есть — тоже. */
+/** Раздел OTP — у бригадиров и инструкторов СБП, у администраторов; у кого отчёты уже есть — тоже. */
 function showOtp(): boolean {
   const p = period();
-  return (p.category === 'cabin' && p.positionId !== 'fa') || otpCount() > 0;
+  return (p.category === 'cabin' && p.positionId !== 'fa') || otpCount() > 0 || !!plan?.admin;
 }
 function otpCtx(): OtpCtx {
   return {
